@@ -96,12 +96,12 @@ function theNextRequestIsTheFirstMissingPartThenTheEnd(logger as Logger) as Bool
 (:test)
 function partsGoToStorageAsTheyComeAndTheEndFollows(logger as Logger) as Boolean {
     OutboxKit.fresh();
-    Outbox.open("r", "good", new Time.Moment(100));
+    Outbox.open("r", "good", false, new Time.Moment(100));
     var a = Outbox.append("r", new [Outbox.PART_BYTES]b);
     var b = Outbox.append("r", new [Outbox.PART_BYTES]b);
     var report = Outbox.find("r") as Dictionary<String, Object?>;
     var live = OutboxKit.counts(report, "parts", 2) && !Outbox.isDone(report) && Outbox.ready();
-    Outbox.finish("r", "good", new Time.Moment(100), [1, 2, 3]b, true);
+    Outbox.finish("r", "good", false, new Time.Moment(100), [1, 2, 3]b, true);
     var stored = Storage.getValue(Outbox.partKey("r", 2));
     var list = Storage.getValue(Outbox.KEY);
     var ended = OutboxKit.counts(report, "parts", 3) && Outbox.isDone(report);
@@ -113,9 +113,23 @@ function partsGoToStorageAsTheyComeAndTheEndFollows(logger as Logger) as Boolean
 }
 
 (:test)
+function theWearersPrivateChoiceStaysWithTheReportAndReachesItsRequest(logger as Logger) as Boolean {
+    OutboxKit.fresh();
+    Outbox.open("p", "good", true, new Time.Moment(100));
+    Outbox.finish("q", null, false, new Time.Moment(100), [1]b, false);
+    var secret = Outbox.find("p") as Dictionary<String, Object?>;
+    var open = Outbox.find("q") as Dictionary<String, Object?>;
+    var stored = Storage.getValue(Outbox.KEY);
+    var kept = stored instanceof Array && Outbox.isPrivate(stored[0] as Dictionary<String, Object?>);
+    var ok = Outbox.isPrivate(secret) && !Outbox.isPrivate(open) && kept;
+    OutboxKit.clear();
+    return ok;
+}
+
+(:test)
 function aShortRecordingBecomesAReportWhenItEnds(logger as Logger) as Boolean {
     OutboxKit.fresh();
-    Outbox.finish("s", null, new Time.Moment(100), [1, 2]b, false);
+    Outbox.finish("s", null, false, new Time.Moment(100), [1, 2]b, false);
     var report = Outbox.find("s");
     var ok = OutboxKit.counts(report, "parts", 1) && OutboxKit.goes(report, 0, 1);
     OutboxKit.clear();
@@ -125,7 +139,7 @@ function aShortRecordingBecomesAReportWhenItEnds(logger as Logger) as Boolean {
 (:test)
 function aConfirmedPartLeavesTheStorageAndTheNextFollows(logger as Logger) as Boolean {
     OutboxKit.fresh();
-    Outbox.open("r", null, new Time.Moment(100));
+    Outbox.open("r", null, false, new Time.Moment(100));
     Outbox.append("r", new [Outbox.PART_BYTES]b);
     Outbox.append("r", new [Outbox.PART_BYTES]b);
     Outbox.answered("r", 0, false, OutboxKit.answer(1));
@@ -145,7 +159,7 @@ function aConfirmedPartLeavesTheStorageAndTheNextFollows(logger as Logger) as Bo
 (:test)
 function theServersAcceptanceOfTheEndForgetsTheReport(logger as Logger) as Boolean {
     OutboxKit.fresh();
-    Outbox.finish("r", null, new Time.Moment(100), [1]b, false);
+    Outbox.finish("r", null, false, new Time.Moment(100), [1]b, false);
     Outbox.answered("r", 0, true, OutboxKit.complete());
     OutboxKit.swept();
     var ok = !Outbox.holds("r") && !OutboxKit.stored("r", 0) && Storage.getValue(Outbox.KEY) == null;
@@ -156,7 +170,7 @@ function theServersAcceptanceOfTheEndForgetsTheReport(logger as Logger) as Boole
 (:test)
 function aFailedPartStaysAndIsTriedAgainLater(logger as Logger) as Boolean {
     OutboxKit.fresh();
-    Outbox.finish("r", null, new Time.Moment(100), [1]b, false);
+    Outbox.finish("r", null, false, new Time.Moment(100), [1]b, false);
     var report = Outbox.find("r") as Dictionary<String, Object?>;
     report["tries"] = 1;
     Outbox.answered("r", 0, true, Outcome.failed("http_503"));
@@ -169,7 +183,7 @@ function aFailedPartStaysAndIsTriedAgainLater(logger as Logger) as Boolean {
 (:test)
 function theServersCapEndsTheReportWithWhatItHas(logger as Logger) as Boolean {
     OutboxKit.fresh();
-    Outbox.open("r", null, new Time.Moment(100));
+    Outbox.open("r", null, false, new Time.Moment(100));
     Outbox.append("r", new [Outbox.PART_BYTES]b);
     Outbox.append("r", new [Outbox.PART_BYTES]b);
     Outbox.answered("r", 0, false, OutboxKit.answer(1));
@@ -184,7 +198,7 @@ function theServersCapEndsTheReportWithWhatItHas(logger as Logger) as Boolean {
 (:test)
 function onlyA422DropsAReportWithItsParts(logger as Logger) as Boolean {
     OutboxKit.fresh();
-    Outbox.open("r", null, new Time.Moment(100));
+    Outbox.open("r", null, false, new Time.Moment(100));
     Outbox.append("r", new [Outbox.PART_BYTES]b);
     // any other refusal is tried again, and nothing is lost meanwhile
     Outbox.answered("r", 0, false, Outcome.failed("http_409"));
@@ -205,7 +219,7 @@ function noRecordingStartsWhenTheBudgetHasNoRoomAndOneRunningStopsAtIt(logger as
     // an older report holding all but three parts of the budget, in the list only
     Outbox.reports.add(OutboxKit.report("old", Outbox.BUDGET_BYTES / Outbox.PART_BYTES - 3, 0, true));
     var still = Outbox.hasRoom();
-    Outbox.open("r", null, new Time.Moment(100));
+    Outbox.open("r", null, false, new Time.Moment(100));
     var first = Outbox.append("r", new [Outbox.PART_BYTES]b);
     var second = Outbox.append("r", new [Outbox.PART_BYTES]b);
     var none = !Outbox.hasRoom();
@@ -275,7 +289,7 @@ function aPartTheStorageLostIsSkippedAndTheOnesAfterItStillGo(logger as Logger) 
 (:test)
 function aPartAnswerWithoutACountIsNotTheEnd(logger as Logger) as Boolean {
     OutboxKit.fresh();
-    Outbox.open("r", null, new Time.Moment(100));
+    Outbox.open("r", null, false, new Time.Moment(100));
     Outbox.append("r", new [Outbox.PART_BYTES]b);
     Outbox.answered("r", 0, false, OutboxKit.answer(null));
     var kept = Outbox.holds("r") && OutboxKit.stored("r", 0) && Outbox.retryAt > System.getTimer();
@@ -326,7 +340,7 @@ function aForgottenReportsPartsGoAFewAtATime(logger as Logger) as Boolean {
 (:test)
 function theFirstFullStorageFreesTheReserveAndTeachesTheBudget(logger as Logger) as Boolean {
     OutboxKit.fresh();
-    Outbox.open("r", null, new Time.Moment(100));
+    Outbox.open("r", null, false, new Time.Moment(100));
     var reserved = Storage.getValue(Outbox.RESERVE_KEY) != null && Storage.getValue(Outbox.RESERVE_KEY + ":0") instanceof ByteArray;
     Outbox.reports.add(OutboxKit.report("old", 10, 0, true));
     Outbox.deviceFull(true);
@@ -377,7 +391,7 @@ function aGapGoesOnFromTheServersCountWithTheNextStoredPart(logger as Logger) as
 (:test)
 function aRepeatedLastPartTheServerOnlyCountsIsFollowedByTheEnd(logger as Logger) as Boolean {
     OutboxKit.fresh();
-    Outbox.finish("r", null, new Time.Moment(100), [1]b, false);
+    Outbox.finish("r", null, false, new Time.Moment(100), [1]b, false);
     // the server had the part already and ignores its end: it answers its count
     Outbox.answered("r", 0, true, OutboxKit.answer(1));
     var report = Outbox.find("r");
@@ -406,7 +420,7 @@ function aServerThatLostTheWholeRecordingDropsIt(logger as Logger) as Boolean {
 (:test)
 function aFullStorageWithPartsStillToDeleteTeachesNoBudget(logger as Logger) as Boolean {
     OutboxKit.fresh();
-    Outbox.open("r", null, new Time.Moment(100));
+    Outbox.open("r", null, false, new Time.Moment(100));
     Outbox.reports.add(OutboxKit.report("old", 10, 0, true));
     Outbox.deviceFull(false);
     var ok = Storage.getValue(Outbox.RESERVE_KEY) == null && Storage.getValue(Outbox.BUDGET_KEY) == null && Outbox.budget == Outbox.BUDGET_BYTES;
@@ -419,7 +433,7 @@ function aRecordingPastTheLearnedBudgetWithoutAnErrorClearsIt(logger as Logger) 
     OutboxKit.fresh();
     Outbox.budget = 4 * Outbox.PART_BYTES;
     Storage.setValue(Outbox.BUDGET_KEY, Outbox.budget);
-    Outbox.open("r", null, new Time.Moment(100));
+    Outbox.open("r", null, false, new Time.Moment(100));
     var codes = [] as Array<Number>;
     for (var i = 0; i < 5; i++) {
         codes.add(Outbox.append("r", new [16]b));

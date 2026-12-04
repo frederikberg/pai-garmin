@@ -12,7 +12,7 @@ Times are ISO 8601 in UTC with an offset, for example `2026-11-16T07:30:00+00:00
 | `DELETE /api/watch/alarm/{id}` | none | `200` with `{}` |
 | `POST /api/watch/alarm/dismiss` | none | `200` with `{}`, stops every ringing alarm |
 | `GET /api/watch/weather` | none | `200` with the weather below |
-| `POST /api/watch/self-report?id=…&part=…&feel=…&at=…` | the next part of the recorded audio, see Self-report | `200` with `{"next_part": <n>}`, `200` with `{"id": "<id>", "complete": true}` for the last |
+| `POST /api/watch/self-report?id=…&part=…&feel=…&private=1&at=…` | the next part of the recorded audio, see Self-report | `200` with `{"next_part": <n>}`, `200` with `{"id": "<id>", "complete": true}` for the last |
 | `POST /api/watch/log` | `{"lines": [...]}`, see Watch log | `200 {}` |
 | `POST /api/watch/voice/call` and the routes below it | see Computer call | the Computer call |
 
@@ -99,7 +99,7 @@ The app does not read the answer of `DELETE` and dismiss, only that one came. It
 
 A spoken self-report: the face the wearer picked (or none, when skipped) and what they said, as Ogg Opus 16 kHz mono, the same encoding the Computer call's audio uses. The watch sends the recording in parts while it is spoken, so its length is limited neither by the watch's memory nor by its storage while the phone is there:
 
-`POST /api/watch/self-report?id=<id>&part=<n>[&end=1][&feel=<feel>]&at=<time>[&try=<k>]`, `Content-Type: audio/ogg`, the body the next bytes of the recording.
+`POST /api/watch/self-report?id=<id>&part=<n>[&end=1][&feel=<feel>][&private=1]&at=<time>[&try=<k>]`, `Content-Type: audio/ogg`, the body the next bytes of the recording.
 
 | Parameter | Meaning |
 |---|---|
@@ -107,10 +107,11 @@ A spoken self-report: the face the wearer picked (or none, when skipped) and wha
 | `part` | the part's number, counting from 0 per report; the parts are consecutive slices of the recording's bytes, which the server appends in order |
 | `end` | `1` on the last part. Its body may be empty (the recording ended right after a part went), and the request then has no body at all |
 | `feel` | `heavy`, `okay` or `good`; absent when the face was skipped |
+| `private` | `1` when the wearer switched Private on, so the report is private; absent otherwise |
 | `at` | when the recording began, ISO 8601 in UTC with an offset (the plus sign is sent escaped) |
 | `try` | present on a repeat, the attempt number; the server ignores it |
 
-`feel` and `at` go with every part, the same each time; the server keeps those of the first part it stored. The watch sends parts of 16 KiB; the server takes up to 32 KiB a part. The recording may hold several Ogg Opus streams one after the other: the watch starts its microphone again after a notification or a short hide, which begins a new stream in the same recording, and the server decodes them as one.
+`feel`, `private` and `at` go with every part, the same each time; the server keeps those of the first part it stored. The watch sends parts of 16 KiB; the server takes up to 32 KiB a part. The recording may hold several Ogg Opus streams one after the other: the watch starts its microphone again after a notification or a short hide, which begins a new stream in the same recording, and the server decodes them as one.
 
 Answers:
 

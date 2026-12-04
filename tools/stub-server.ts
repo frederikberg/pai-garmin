@@ -52,7 +52,7 @@
 // (a press there sends the turn and the session's answer, a piece without a sentence, follows in the
 // wake phase); a back command, or GET /__stub/call-session?off=1, gives it back to Computer.
 //
-// The self-report (POST /api/watch/self-report?id=<uuid>&part=<n>[&end=1]&feel=<heavy|okay|good>&at=<time>,
+// The self-report (POST /api/watch/self-report?id=<uuid>&part=<n>[&end=1]&feel=<heavy|okay|good>[&private=1]&at=<time>,
 // the body the next bytes of the Ogg Opus recording) takes the parts as docs/api.md describes: the
 // next part answers 200 {next_part}, a repeat 200 with the count it has, a gap 409, the end (body
 // empty or not) 202 {id, complete: true}, and anything for a complete id the same 202 again. A part over 32 KiB or past the
@@ -228,7 +228,7 @@ let idleS = Number(process.env.IDLE_S ?? 180)
 let logDropped = 0
 let fail: { mode: string; count: number; path: string; ms: number } = { mode: '', count: 0, path: '', ms: 0 }
 let logLines = 0
-type SelfReport = { id: string; feel: string | null; at: string | null; bytes: number; ogg: boolean; tries: number; parts: number; complete: boolean; streams: number }
+type SelfReport = { id: string; feel: string | null; private: boolean; at: string | null; bytes: number; ogg: boolean; tries: number; parts: number; complete: boolean; streams: number }
 const selfReports = new Map<string, SelfReport>()
 const selfReportAudio = new Map<string, Uint8Array[]>()
 let selfReportFail = { count: 0, code: 503 }
@@ -679,12 +679,13 @@ Bun.serve({
     if (path === '/api/watch/self-report' && req.method === 'POST') {
       const id = url.searchParams.get('id') ?? ''
       const feel = url.searchParams.get('feel')
+      const isPrivate = url.searchParams.get('private') === '1'
       const at = url.searchParams.get('at')
       const body = new Uint8Array(await req.arrayBuffer())
       const ogg = body.length >= 4 && body[0] === 0x4f && body[1] === 0x67 && body[2] === 0x67 && body[3] === 0x53
       const partParam = url.searchParams.get('part')
       const end = url.searchParams.get('end') === '1'
-      console.log(`  self-report ${id} part ${partParam ?? 'whole'}${end ? ' end' : ''} feel ${feel ?? 'none'} at ${at} ${body.length} B ${req.headers.get('content-type')} ogg ${ogg} try ${url.searchParams.get('try') ?? 0}`)
+      console.log(`  self-report ${id} part ${partParam ?? 'whole'}${end ? ' end' : ''} feel ${feel ?? 'none'}${isPrivate ? ' private' : ''} at ${at} ${body.length} B ${req.headers.get('content-type')} ogg ${ogg} try ${url.searchParams.get('try') ?? 0}`)
       if (selfReportFail.count > 0) {
         selfReportFail.count--
         return json({ detail: 'injected' }, selfReportFail.code)
@@ -697,12 +698,12 @@ Bun.serve({
       if (known?.complete) return json({ id, complete: true }, 202)
       if (partParam === null) {
         if (body.length === 0) return json({ detail: 'invalid' }, 422)
-        selfReports.set(id, { id, feel, at, bytes: body.length, ogg, tries: 1, parts: 1, complete: true, streams: 0 })
+        selfReports.set(id, { id, feel, private: isPrivate, at, bytes: body.length, ogg, tries: 1, parts: 1, complete: true, streams: 0 })
         selfReportAudio.set(id, [body])
         return json({ id }, 202)
       }
       const n = Number(partParam)
-      const report = known ?? { id, feel, at, bytes: 0, ogg, tries: 1, parts: 0, complete: false, streams: 0 }
+      const report = known ?? { id, feel, private: isPrivate, at, bytes: 0, ogg, tries: 1, parts: 0, complete: false, streams: 0 }
       if (n < report.parts) return json({ next_part: report.parts })
       if (n > report.parts) return json({ next_part: report.parts }, 409)
       if (body.length > 32768 || report.bytes + body.length > selfReportCap) return json({ detail: 'too_large' }, 413)

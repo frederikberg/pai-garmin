@@ -4,6 +4,10 @@ All notable changes are documented here. The format follows [Keep a Changelog](h
 
 ## [Unreleased]
 
+### Added
+
+- The self-report screen has a Private toggle above Skip (Up from Skip reaches it; Down is the faces as before). A report sent with it on carries `private=1` on every part (`docs/api.md`, Self-report), and the recording screen says *Private*. The server must read the parameter for the report to be private.
+
 ## [0.8.5] - 2026-11-28
 
 ### Changed

@@ -54,7 +54,7 @@ module Outbox {
         APPEND_GONE
     }
 
-    // The reports waiting, oldest first: id, feel (or null), at (seconds), tries (attempts at the
+    // The reports waiting, oldest first: id, feel (or null), private (true when the wearer set it; absent reads as false), at (seconds), tries (attempts at the
     // part that goes next), parts (stored so far, in slots 0 to parts - 1), sent (parts the server
     // has), gaps (slots skipped because the storage lost them; they all lie before the next part, so
     // slot sent + gaps goes next, under the number sent) and done (the recording ended: its last part
@@ -142,6 +142,11 @@ module Outbox {
         return done instanceof Boolean && done;
     }
 
+    function isPrivate(report as Dictionary<String, Object?>) as Boolean {
+        var flag = report["private"];
+        return flag instanceof Boolean && flag;
+    }
+
     function holds(id as String) as Boolean {
         return find(id) != null;
     }
@@ -200,7 +205,7 @@ module Outbox {
     }
 
     // A recording begins to hand over parts. The reserve is put aside first if it is missing.
-    function open(id as String, feel as String?, at as Time.Moment) as Void {
+    function open(id as String, feel as String?, isPrivate as Boolean, at as Time.Moment) as Void {
         load();
         if (Storage.getValue(RESERVE_KEY) == null) {
             try {
@@ -211,7 +216,7 @@ module Outbox {
             } catch (ex) {
             }
         }
-        reports.add({"id" => id, "feel" => feel, "at" => at.value(), "tries" => 0, "parts" => 0, "sent" => 0, "gaps" => 0, "done" => false} as Dictionary<String, Object?>);
+        reports.add({"id" => id, "feel" => feel, "private" => isPrivate, "at" => at.value(), "tries" => 0, "parts" => 0, "sent" => 0, "gaps" => 0, "done" => false} as Dictionary<String, Object?>);
         changed();
     }
 
@@ -242,14 +247,14 @@ module Outbox {
 
     // The recording ended with tail as its last audio. A recording that never filled a part
     // (opened false) becomes a report now; one whose report is gone, or over, keeps nothing more.
-    function finish(id as String, feel as String?, at as Time.Moment, tail as ByteArray, opened as Boolean) as Void {
+    function finish(id as String, feel as String?, isPrivate as Boolean, at as Time.Moment, tail as ByteArray, opened as Boolean) as Void {
         load();
         var report = find(id);
         if (report == null) {
             if (opened) {
                 return;
             }
-            open(id, feel, at);
+            open(id, feel, isPrivate, at);
             report = find(id);
         }
         if (report == null || isDone(report)) {
@@ -389,7 +394,7 @@ module Outbox {
         report["tries"] = tries + 1;
         var call = new Call(new OutboxAnswer(id, part, end).method(:onAnswer));
         inFlight = call;
-        call.send(Api.selfReport(id, part, end, report["feel"] as String?, new Time.Moment(report["at"] as Number), bytes, tries));
+        call.send(Api.selfReport(id, part, end, report["feel"] as String?, isPrivate(report), new Time.Moment(report["at"] as Number), bytes, tries));
     }
 
     // The report ends with what the server has: what is stored after it is dropped, and the next
