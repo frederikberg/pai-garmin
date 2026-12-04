@@ -5,14 +5,24 @@ import Toybox.Time;
 
 (:test)
 function theSelfReportPathCarriesIdFaceAndTime(logger as Logger) as Boolean {
-    var path = SelfReport.path("0f8fad5b-d9cb-469f-a165-70867728950e", 0, false, "good", "2026-11-24T08:30:00+00:00", 0);
+    var path = SelfReport.path("0f8fad5b-d9cb-469f-a165-70867728950e", 0, false, "good", false, "2026-11-24T08:30:00+00:00", 0);
     return path.equals("/api/watch/self-report?id=0f8fad5b-d9cb-469f-a165-70867728950e&part=0&feel=good&at=2026-11-24T08:30:00%2B00:00");
 }
 
 (:test)
 function aSkippedFaceLeavesFeelOutAndARepeatOfTheLastPartNamesItsAttempt(logger as Logger) as Boolean {
-    var path = SelfReport.path("x", 3, true, null, "t", 2);
+    var path = SelfReport.path("x", 3, true, null, false, "t", 2);
     return path.equals("/api/watch/self-report?id=x&part=3&end=1&at=t&try=2");
+}
+
+(:test)
+function aPrivateReportNamesItOnEveryPartAndAPublicOneSaysNothing(logger as Logger) as Boolean {
+    var secret = SelfReport.path("x", 1, false, "good", true, "t", 0);
+    var skipped = SelfReport.path("x", 1, true, null, true, "t", 1);
+    var open = SelfReport.path("x", 1, false, "good", false, "t", 0);
+    return secret.equals("/api/watch/self-report?id=x&part=1&feel=good&private=1&at=t")
+        && skipped.equals("/api/watch/self-report?id=x&part=1&end=1&private=1&at=t&try=1")
+        && open.find("private") == null;
 }
 
 (:test)
@@ -27,9 +37,9 @@ function aUuidIsVersionFourAndDiffersPerCall(logger as Logger) as Boolean {
 (:test)
 function theSelfReportRequestCarriesTheAudioAsItsBody(logger as Logger) as Boolean {
     var audio = [1, 2, 3]b;
-    var request = Api.selfReport("id", 0, false, "okay", Time.now(), audio, 0);
+    var request = Api.selfReport("id", 0, false, "okay", false, Time.now(), audio, 0);
     var body = request.body;
-    var empty = Api.selfReport("id", 4, true, "okay", Time.now(), null, 0);
+    var empty = Api.selfReport("id", 4, true, "okay", false, Time.now(), null, 0);
     return request.method == Communications.HTTP_REQUEST_METHOD_POST && request.params == null && body != null && body.size() == 3
         && request.path.find("feel=okay") != null && empty.body == null && empty.params == null && empty.path.find("part=4&end=1") != null;
 }

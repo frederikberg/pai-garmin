@@ -55,29 +55,39 @@ class FeelIcon extends WatchUi.Drawable {
     }
 }
 
-// The first screen of the Self-report sub-app: Skip, then the three faces. Skip has focus, so one
-// Start goes straight to speaking.
+// The first screen of the Self-report sub-app: a Private toggle, Skip, then the three faces. Skip
+// has focus, so one Start goes straight to speaking; Up reaches the toggle, Down the faces.
 module SelfReportMenu {
     function create() as [WatchUi.Menu2, WatchUi.Menu2InputDelegate] {
         var menu = new WatchUi.Menu2({:title => "Self-report"});
+        menu.addItem(new WatchUi.ToggleMenuItem("Private", null, "private", false, null));
         menu.addItem(new WatchUi.MenuItem("Skip", null, "skip", null));
         for (var i = 0; i < SelfReport.FEELS.size(); i++) {
             var feel = SelfReport.FEELS[i];
             menu.addItem(new WatchUi.IconMenuItem(Feel.label(feel), null, feel, new FeelIcon(feel), null));
         }
+        menu.setFocus(1);
         return [menu, new SelfReportMenuDelegate()];
     }
 }
 
 class SelfReportMenuDelegate extends WatchUi.Menu2InputDelegate {
+    // the Private toggle as the wearer left it
+    private var _private as Boolean = false;
+
     function initialize() {
         Menu2InputDelegate.initialize();
     }
 
-    // The choice replaces this menu, so Back from the next screen returns to the sub-app list.
+    // The choice replaces this menu, so Back from the next screen returns to the sub-app list. The
+    // toggle only records its state.
     function onSelect(item as WatchUi.MenuItem) as Void {
         var id = item.getId();
-        var view = new SelfReportView(id instanceof String && !"skip".equals(id) ? id : null);
+        if ("private".equals(id)) {
+            _private = (item as WatchUi.ToggleMenuItem).isEnabled();
+            return;
+        }
+        var view = new SelfReportView(id instanceof String && !"skip".equals(id) ? id : null, _private);
         WatchUi.switchToView(view, new SelfReportDelegate(view), WatchUi.SLIDE_LEFT);
     }
 }
@@ -99,6 +109,7 @@ class SelfReportView extends WatchUi.View {
     const RING = 10;
 
     private var _feel as String?;
+    private var _private as Boolean;
     private var _flow as SelfReportFlow = new SelfReportFlow();
     private var _recorder as Recorder;
     // the recording has a report in the Outbox (a part went there)
@@ -121,9 +132,10 @@ class SelfReportView extends WatchUi.View {
     private var _offline as Boolean = false;
     private var _micSaid as Boolean = false;
 
-    function initialize(feel as String?) {
+    function initialize(feel as String?, isPrivate as Boolean) {
         View.initialize();
         _feel = feel;
+        _private = isPrivate;
         _recorder = new Recorder(self);
         if (Outbox.hasRoom()) {
             _flow.micStarted(_recorder.start());
@@ -133,7 +145,7 @@ class SelfReportView extends WatchUi.View {
         if (_flow.state == SelfReportFlow.BROKEN) {
             cue(CallLogic.CUE_ERROR);
         }
-        Trace.add("self_report_start", {"feel" => feel == null ? "skip" : feel, "state" => _flow.state, "kept_bytes" => Outbox.stored()});
+        Trace.add("self_report_start", {"feel" => feel == null ? "skip" : feel, "private" => isPrivate, "state" => _flow.state, "kept_bytes" => Outbox.stored()});
         Home.target = self;
     }
 
@@ -273,7 +285,7 @@ class SelfReportView extends WatchUi.View {
     private function keep() as Void {
         if (!_ended) {
             _ended = true;
-            Outbox.finish(_id, _feel, _at, _flow.audio, _opened);
+            Outbox.finish(_id, _feel, _private, _at, _flow.audio, _opened);
             _flow.audio = new [0]b;
         }
     }
@@ -307,7 +319,7 @@ class SelfReportView extends WatchUi.View {
         while (_flow.audio.size() >= Outbox.PART_BYTES) {
             if (!_opened) {
                 _opened = true;
-                Outbox.open(_id, _feel, _at);
+                Outbox.open(_id, _feel, _private, _at);
             }
             var code = Outbox.append(_id, _flow.takePart());
             if (code != Outbox.APPEND_OK) {
@@ -512,6 +524,10 @@ class SelfReportView extends WatchUi.View {
             Draw.paragraph(dc, notice, 44, 76);
         } else if (feel != null) {
             Feel.draw(dc, w / 2, h * 62 / 100, h * 9 / 100, feel);
+        }
+        if (_private && !text) {
+            dc.setColor(Graphics.COLOR_LT_GRAY, Graphics.COLOR_TRANSPARENT);
+            dc.drawText(w / 2, h * 78 / 100, Graphics.FONT_XTINY, "Private", Graphics.TEXT_JUSTIFY_CENTER | Graphics.TEXT_JUSTIFY_VCENTER);
         }
         if (hint.length() > 0) {
             Draw.hint(dc, hint);

@@ -14,15 +14,18 @@ module SelfReport {
     const MAX_BYTES = 8388608 - 32768;
 
     // The route with its query: id, the part's number, end on the last one, feel (left out for a
-    // skipped face), at, and try for a repeat. The timestamp's plus sign is escaped; a bare one
+    // skipped face), private (only when set), at, and try for a repeat. The timestamp's plus sign is escaped; a bare one
     // reads as a space.
-    function path(id as String, part as Number, end as Boolean, feel as String?, at as String, tries as Number) as String {
+    function path(id as String, part as Number, end as Boolean, feel as String?, isPrivate as Boolean, at as String, tries as Number) as String {
         var query = "?id=" + id + "&part=" + part;
         if (end) {
             query += "&end=1";
         }
         if (feel != null) {
             query += "&feel=" + feel;
+        }
+        if (isPrivate) {
+            query += "&private=1";
         }
         query += "&at=" + escapePlus(at);
         if (tries > 0) {
