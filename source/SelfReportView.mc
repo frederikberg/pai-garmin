@@ -527,7 +527,7 @@ class SelfReportView extends WatchUi.View {
         }
         if (_private && !text) {
             dc.setColor(Graphics.COLOR_LT_GRAY, Graphics.COLOR_TRANSPARENT);
-            dc.drawText(w / 2, h * 78 / 100, Graphics.FONT_XTINY, "Private", Graphics.TEXT_JUSTIFY_CENTER | Graphics.TEXT_JUSTIFY_VCENTER);
+            Draw.fitted(dc, 78, "Private, encrypted", [Graphics.FONT_XTINY]);
         }
         if (hint.length() > 0) {
             Draw.hint(dc, hint);
