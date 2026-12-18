@@ -107,7 +107,7 @@ A spoken self-report: the face the wearer picked (or none, when skipped) and wha
 | `part` | the part's number, counting from 0 per report; the parts are consecutive slices of the recording's bytes, which the server appends in order |
 | `end` | `1` on the last part. Its body may be empty (the recording ended right after a part went), and the request then has no body at all |
 | `feel` | `heavy`, `okay` or `good`; absent when the face was skipped |
-| `private` | `1` when the wearer switched Private on, so the report is private; absent otherwise |
+| `private` | `1` when the wearer switched Private on, so the report is private; absent otherwise. The watch cannot encrypt; a server whose account has an encryption key seals a private report when it arrives |
 | `at` | when the recording began, ISO 8601 in UTC with an offset (the plus sign is sent escaped) |
 | `try` | present on a repeat, the attempt number; the server ignores it |
 
