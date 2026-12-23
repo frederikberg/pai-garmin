@@ -6,7 +6,7 @@ All notable changes are documented here. The format follows [Keep a Changelog](h
 
 ### Changed
 
-- Computer stays idle once its answer has played: *Ready*, microphone off, no buzz, and the whole answer on screen until the next turn begins; Start begins that turn, as it ends one and cuts an answer. A long answer is paged, Down and Up turn the pages (the volume otherwise). The first turn of a call still starts by itself; a session's call in its recording phase does too.
+- Computer stays idle once its answer has played: *Ready*, microphone off, one short buzz saying Start is your move, and the whole answer on screen until the next turn begins; Start begins that turn, as it ends one and cuts an answer. A long answer is paged, Down and Up turn the pages (the volume otherwise). The first turn of a call still starts by itself; a session's call in its recording phase does too.
 - Holding Up on the Computer screen detaches: the turn being spoken is sent, the server takes the call over (`{"action": "detach"}`, `docs/api.md`, Detach) and finishes it, and the watch returns to the menu without hanging up, with a long and a short buzz. The menu with *New call* is gone: leave with Back and open Computer again.
 
 ## [0.8.6] - 2026-12-18

@@ -935,8 +935,10 @@ class CallClient {
             return;
         }
         autoRecord(_env.now());
-        if (inSession() && engine.equals("wake") && !recording && !moreToPlay() && !_closing) {
-            // a session that waits records nothing by itself: the signal says Start is his move
+        var waits = inSession() ? engine.equals("wake") : engine.equals("listening");
+        if (waits && !recording && !moreToPlay() && !_closing && !detaching) {
+            // a session that waits, or Computer once it has spoken, records nothing by itself: the
+            // signal says Start is his move
             _io.cue.invoke(CallLogic.CUE_YOUR_TURN);
         }
     }
