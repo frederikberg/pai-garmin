@@ -278,7 +278,8 @@ class ComputerView extends WatchUi.View {
         for (var i = 0; i < shown; i++) {
             dc.drawText(dc.getWidth() / 2, y + i * height, font, lines[first + i], Graphics.TEXT_JUSTIFY_CENTER);
         }
-        Draw.dots(dc, _pages, _page);
+        // inside the ring that carries the state's colour
+        Draw.dots(dc, _pages, _page, 12);
     }
 
     function onUpdate(dc as Graphics.Dc) as Void {
