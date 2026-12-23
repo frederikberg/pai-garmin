@@ -390,21 +390,13 @@ class WeatherView extends WatchUi.View {
     // Small dots on the left edge, one per page, the current one filled.
     private function drawPageDots(dc as Graphics.Dc) as Void {
         var all = pages();
-        var count = all.size();
-        if (count < 2) {
-            return;
-        }
-        var x = dc.getWidth() * 6 / 100;
-        var step = dc.getHeight() * 6 / 100;
-        var y0 = dc.getHeight() / 2 - step * (count - 1) / 2;
-        for (var i = 0; i < count; i++) {
-            dc.setColor(all[i] == _page ? Graphics.COLOR_WHITE : Graphics.COLOR_LT_GRAY, Graphics.COLOR_TRANSPARENT);
+        var current = 0;
+        for (var i = 0; i < all.size(); i++) {
             if (all[i] == _page) {
-                dc.fillCircle(x, y0 + i * step, 4);
-            } else {
-                dc.drawCircle(x, y0 + i * step, 3);
+                current = i;
             }
         }
+        Draw.dots(dc, all.size(), current);
     }
 
     // A page's last line (the radar page's first): that a request runs, or that the answer on screen

@@ -8,19 +8,22 @@ class Face {
     var color as Graphics.ColorType = Graphics.COLOR_WHITE;
     // what was heard or is being said, in Computer's call
     var body as String = "";
+    // the body is Computer's whole answer, read while the call waits for Start
+    var reading as Boolean = false;
     // the session the call is with, in a session's call
     var who as String = "";
     var hint as String = "";
     var foot as String = "";
 
     function key() as String {
-        return headline + "|" + color + "|" + body + "|" + who + "|" + hint + "|" + foot;
+        return headline + "|" + color + "|" + body + "|" + reading + "|" + who + "|" + hint + "|" + foot;
     }
 }
 
 // The call's state as one word in one colour: grey while the watch is not ready, green when he can
 // speak, yellow while his turn is on its way or the answer is made, orange while the watch keeps a
-// turn the server does not have yet, blue while the answer plays, red when something stopped. In Computer's call the words heard and spoken show under it; in a session's call
+// turn the server does not have yet, blue while the answer plays, red when something stopped. In Computer's call the words heard
+// and spoken show under it, and once the answer has played the whole of it, until the next turn begins; in a session's call
 // only the session's name does.
 module CallScreen {
     function face(c as CallClient) as Face {
@@ -32,7 +35,7 @@ module CallScreen {
             f.who = c.sessionTitle.length() > 0 ? c.sessionTitle : "Session";
         }
         if (c.closed() || c.ending()) {
-            f.headline = "Hanging up";
+            f.headline = c.detached ? "Detached" : "Hanging up";
             f.color = Graphics.COLOR_LT_GRAY;
         } else if (fatal != null) {
             f.headline = "Unavailable";
@@ -54,6 +57,11 @@ module CallScreen {
             // Back in a session's call: the call goes back to Computer
             f.headline = "To Computer";
             f.color = Graphics.COLOR_LT_GRAY;
+        } else if (c.detaching && !c.kept) {
+            // Up was held: the turn goes first, then the call is handed over
+            f.headline = "Detaching";
+            f.color = Graphics.COLOR_YELLOW;
+            f.hint = "Back: hang up";
         } else if (c.recording && !c.micLive) {
             // the microphone has not delivered yet: nothing he says now is recorded
             f.headline = "Wait";
@@ -85,14 +93,20 @@ module CallScreen {
             f.body = session ? "" : c.heard;
             f.hint = "Start: interrupt";
         } else {
-            // a session that waits for what comes, or Computer after a press that had nothing to answer
+            // a session that waits for what comes, or Computer once its answer has played: the microphone
+            // is off until Start, and the answer stays to be read
             f.headline = session ? "Listening" : "Ready";
+            if (!session) {
+                f.body = c.answerText.length() > 0 ? c.answerText : c.done;
+                f.reading = f.body.length() > 0;
+            }
             f.hint = "Start: speak";
         }
         var notice = c.notice;
         if (notice != null) {
             // a notice is short-lived and says what just happened: it goes over the text and the name
             f.body = notice;
+            f.reading = false;
         }
         var keeping = c.keepingS();
         if (c.asking) {

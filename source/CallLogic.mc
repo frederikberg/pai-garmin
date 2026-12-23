@@ -26,12 +26,13 @@ module CallLogic {
     const CUE_BYE = 3;
     const CUE_TAKEN = 4;
     const CUE_KEPT = 5;
+    const CUE_DETACH = 6;
     // How the watch buzzes for a signal, as [strength 0-100, length in ms] with strength 0 a pause.
     // "Speak" (the microphone delivers) is one short buzz, "sent" (the server has the turn) two short
     // ones, "kept" (the watch has the turn, the server not yet, or a kept turn waits for his word)
     // one long one, "taken" (a press whose result comes later) one tap, much shorter than "speak",
-    // "bye" (the call is over) two short ones and a longer one, and an error one longer still, with
-    // the error tone.
+    // "bye" (the call is over) two short ones and a longer one, "detached" (the call goes on without
+    // the watch) a long one and a short one, and an error one longer still, with the error tone.
     function buzz(kind as Number) as Array<Array<Number>> {
         if (kind == CUE_YOUR_TURN) {
             return [[100, 120]];
@@ -43,13 +44,15 @@ module CallLogic {
             return [[100, 70], [0, 90], [100, 70], [0, 90], [100, 300]];
         } else if (kind == CUE_TAKEN) {
             return [[100, 40]];
+        } else if (kind == CUE_DETACH) {
+            return [[100, 250], [0, 100], [100, 60]];
         }
         return [[100, 700]];
     }
 
     // The signal's name in the log.
     function cueName(kind as Number) as String {
-        return ["sent", "speak", "error", "bye", "tap", "kept"][kind] as String;
+        return ["sent", "speak", "error", "bye", "tap", "kept", "detached"][kind] as String;
     }
 
     // What Start does in a call.
