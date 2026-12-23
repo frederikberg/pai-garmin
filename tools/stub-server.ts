@@ -48,6 +48,12 @@
 // next N stored presses end in an event with an error instead. GET /__stub/turns lists every turn:
 // state, chunks, bytes, how often it was handed on (taken) and the Ogg streams in it.
 //
+// A detach command ({"action": "detach"}, answered 200 {}, a repeat the same) hands the call to the
+// server: once the turn in progress has its answer (or at once when nothing is in progress) the call
+// ends with ended detached, and the watch sends no DELETE; the log line `detach` and the absence of
+// a DELETE line show it. GET /__stub/call-pieces?n=<n> sets how many sentences an answer has (default 3,
+// at most 6), for an answer longer than the screen.
+//
 // GET /__stub/call-session?title=<title>&phase=<wake|recording> hands every call to a session's call
 // (a press there sends the turn and the session's answer, a piece without a sentence, follows in the
 // wake phase); a back command, or GET /__stub/call-session?off=1, gives it back to Computer.
@@ -189,7 +195,11 @@ const SENTENCES = [
   'Rain reaches Aachen around ten tonight and stays until the early morning hours.',
   'Tomorrow stays dry after two.',
   'Take the rain jacket for the ride home.',
+  'The wind turns to the west by noon and picks up to forty kilometres an hour.',
+  'Temperatures stay around twelve degrees all day.',
+  'The next dry window for the long ride is Thursday morning.',
 ]
+let answerPieces = 3
 
 type CallEvent = Record<string, unknown> & { i: number }
 type Call = {
@@ -214,6 +224,10 @@ type Call = {
   backs: Set<number>
   // kept turns this call has heard from their first chunk on, and when their last chunk came
   live: Map<string, number>
+  // the watch handed the call over: it ends once the turn in progress is answered
+  detached: boolean
+  // presses of kept turns the server is still turning into text
+  pending: number
 }
 const calls = new Map<string, Call>()
 type Turn = { id: string; state: 'open' | 'pressed' | 'held' | 'taken' | 'dropped'; chunks: Uint8Array[]; pressedAt: number | null; taken: number }
@@ -268,6 +282,16 @@ function setState(call: Call, state: string) {
       emit(call, { ended: 'idle' })
     }, idleS * 1000)
   }
+  endIfDetached(call)
+}
+// A detached call ends once nothing is in progress: the server finished the turn he left it with.
+function endIfDetached(call: Call) {
+  if (!call.detached || call.ended || call.pending > 0 || !['ready', 'listening', 'wake'].includes(call.state)) return
+  console.log('  detached: the turn is done, the call ends')
+  if (call.idle) clearTimeout(call.idle)
+  call.idle = null
+  call.ended = true
+  emit(call, { ended: 'detached' })
 }
 // A press: in a session's call it sends the turn; with Computer it ends the turn or cuts the answer.
 function applyPress(call: Call, press: number, turn: number) {
@@ -321,7 +345,9 @@ function pressTurn(call: Call, turn: Turn, press: number, ago: number, confirm: 
     return turn.state
   }
   turn.state = 'pressed'
+  call.pending++
   setTimeout(() => {
+    call.pending--
     if (turn.state !== 'pressed' || !calls.has(call.id)) return
     if (unread > 0) {
       unread--
@@ -350,8 +376,8 @@ function answer(call: Call) {
   setState(call, 'generating')
   later(call, thinkMs, () => {
     setState(call, 'speaking')
-    for (let k = 0; k < 3; k++) later(call, 300 + k * 500, () => void addPiece(call, k, true))
-    later(call, 300 + 3 * 500 + 200, () => setState(call, 'listening'))
+    for (let k = 0; k < answerPieces; k++) later(call, 300 + k * 500, () => void addPiece(call, k, true))
+    later(call, 300 + answerPieces * 500 + 200, () => setState(call, 'listening'))
   })
 }
 function toComputer(call: Call) {
@@ -364,7 +390,7 @@ function openCall(): Call {
   const call: Call = {
     id: crypto.randomUUID(), events: [], waiters: [], expected: new Map(), bytes: 0, chunks: 0, presses: new Set(), pressApplied: 0, ended: false,
     state: 'ready', pieces: new Map(), nextPiece: 0, played: new Set(), generation: 0, timers: [], idle: null,
-    owner: 'computer', session: null, backs: new Set(), live: new Map(),
+    owner: 'computer', session: null, backs: new Set(), live: new Map(), detached: false, pending: 0,
   }
   calls.set(call.id, call)
   setState(call, 'ready')
@@ -413,7 +439,7 @@ async function callRoute2(req: Request, url: URL, sub: string): Promise<Response
   }
   if (!call) return json({ detail: 'unknown call' }, 404)
   // an ended call keeps answering its events, and nothing else
-  if (call.ended && rest !== '/events') return json({ detail: 'ended' }, 404)
+  if (call.ended && rest !== '/events' && !(call.detached && rest === '/command' && req.method === 'POST')) return json({ detail: 'ended' }, 404)
 
   if (rest === '/audio' && req.method === 'POST') {
     const turn = Number(url.searchParams.get('turn'))
@@ -457,6 +483,13 @@ async function callRoute2(req: Request, url: URL, sub: string): Promise<Response
   if (rest === '/command' && req.method === 'POST') {
     const body = (await req.json().catch(() => ({}))) as { action?: string; press?: number; turn?: number; back?: number; id?: string; chunks?: number; ago?: number; confirm?: boolean }
     const kept = body.id ? turns.get(body.id) : undefined
+    if (body.action === 'detach') {
+      console.log(`  detach in state ${call.state} (pending ${call.pending})`)
+      call.detached = true
+      endIfDetached(call)
+      return json({})
+    }
+    if (call.ended) return json({ detail: 'ended' }, 404)
     if (body.action === 'turn' && body.id) {
       console.log(`  turn ${body.id}: ${kept?.state ?? 'unknown'}, has ${kept?.chunks.length ?? 0}`)
       return json({ turn: kept?.state ?? 'unknown', next_seq: kept?.chunks.length ?? 0 })
@@ -587,6 +620,10 @@ Bun.serve({
         emit(call, { ended: reason })
       })
       return json({ ended: reason })
+    }
+    if (path === '/__stub/call-pieces') {
+      answerPieces = Math.max(1, Math.min(SENTENCES.length, Number(url.searchParams.get('n') ?? 3)))
+      return json({ pieces: answerPieces })
     }
     if (path === '/__stub/call-think') {
       thinkMs = Number(url.searchParams.get('ms') ?? 900)

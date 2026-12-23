@@ -82,3 +82,12 @@ function eachPressNamesItsBuzz(logger as Logger) as Boolean {
         && kept[0][1] < CallLogic.buzz(CallLogic.CUE_ERROR)[0][1] && CallLogic.cueName(CallLogic.CUE_KEPT).equals("kept");
     return none && retry && send && cut && waits && speak && distinct;
 }
+
+(:test)
+function theDetachBuzzIsALongOneAndAShortOne(logger as Logger) as Boolean {
+    var detach = CallLogic.buzz(CallLogic.CUE_DETACH);
+    var bye = CallLogic.buzz(CallLogic.CUE_BYE);
+    // long then short, which neither the kept buzz (one long) nor the bye (short, short, long) is
+    return detach.size() == 3 && detach[0][1] > detach[2][1] * 2 && detach[1][0] == 0 && detach.size() != bye.size()
+        && CallLogic.cueName(CallLogic.CUE_DETACH).equals("detached");
+}

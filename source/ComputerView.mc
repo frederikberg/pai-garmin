@@ -6,10 +6,13 @@ import Toybox.System;
 import Toybox.WatchUi;
 
 // The Computer screen: opening it starts a call. A turn an earlier call left on the watch is offered
-// first (Start sends it, Back drops it). The watch records each turn by itself, Start sends
-// it, or cuts the answer and records again; Up and Down are the volume, Back hangs up and returns to
-// the menu, as does the end of the call by the server. The screen shows what the call is doing as one
-// word in a ring of the state's colour (CallScreen), and is drawn again only when that picture changes.
+// first (Start sends it, Back drops it). The watch records the first turn by itself; Start sends a
+// turn, cuts an answer and records again, or, once the answer has played, begins the next turn. Up
+// and Down are the volume, or the pages of a long answer while it waits to be read; Back hangs up and
+// returns to the menu, as does the end of the call by the server; holding Up hands the call over to
+// the server and returns to the menu without hanging up. The screen shows what the call is doing as
+// one word in a ring of the state's colour (CallScreen), and is drawn again only when that picture
+// changes.
 // Toybox.Audio exists on some products only; the menu offers this screen where it does (Home), and
 // the checker skips the class so the other products build.
 (:typecheck(false))
@@ -20,6 +23,10 @@ class ComputerView extends WatchUi.View {
     const VOLUME_KEY = "volume";
     // the width of the ring that carries the state's colour
     const RING = 10;
+    // where a read answer stands on the round screen, in percent of its height and width
+    const READ_TOP = 23;
+    const READ_BOTTOM = 79;
+    const READ_WIDTH = 68;
 
     private var _client as CallClient;
     private var _speaker as Speaker;
@@ -31,6 +38,11 @@ class ComputerView extends WatchUi.View {
     private var _shown as String = "";
     // the watch has the screen on screen (onShow until onHide)
     private var _onScreen as Boolean = false;
+    // the answer being read: the page on screen, how many there are, and the text they were cut from
+    private var _page as Number = 0;
+    private var _pages as Number = 1;
+    private var _read as String = "";
+    private var _reading as Boolean = false;
 
     function initialize() {
         View.initialize();
@@ -109,16 +121,36 @@ class ComputerView extends WatchUi.View {
         _client.press();
     }
 
-    function reconnect() as Void {
-        _client.reconnect();
+    // The Up hold: the call is handed to the server to finish, and the screen leaves when it has it.
+    function detach() as Void {
+        if (!_client.detach()) {
+            _client.say("Cannot detach now");
+        }
     }
 
+    // Up: the page before while a long answer is read, else the volume.
     function louder() as Void {
-        setVolume(_speaker.volume() + VOLUME_STEP);
+        if (!turnPage(-1)) {
+            setVolume(_speaker.volume() + VOLUME_STEP);
+        }
     }
 
+    // Down: the next page while a long answer is read, else the volume.
     function quieter() as Void {
-        setVolume(_speaker.volume() - VOLUME_STEP);
+        if (!turnPage(1)) {
+            setVolume(_speaker.volume() - VOLUME_STEP);
+        }
+    }
+
+    // Another page of the answer on screen; false when it fits on one page or none is read.
+    private function turnPage(step as Number) as Boolean {
+        if (!_reading || _pages < 2) {
+            return false;
+        }
+        var page = _page + step;
+        _page = page < 0 ? 0 : (page >= _pages ? _pages - 1 : page);
+        Home.redraw();
+        return true;
     }
 
     private function setVolume(volume as Number) as Void {
@@ -139,7 +171,7 @@ class ComputerView extends WatchUi.View {
             _client.answer(false);
             return true;
         }
-        if (_client.inSession() && !_client.closed() && !_client.ending()) {
+        if (_client.inSession() && !_client.closed() && !_client.ending() && !_client.detaching) {
             // in a session's call Back returns to Computer; the call goes on
             _client.back();
             return true;
@@ -212,6 +244,43 @@ class ComputerView extends WatchUi.View {
         }
     }
 
+    // The answer in the middle of the round screen: in the largest font that shows all of it, else in
+    // pages of the middle one, whose dots stand on the left edge.
+    private function readAnswer(dc as Graphics.Dc, text as String) as Void {
+        if (!text.equals(_read)) {
+            _read = text;
+            _page = 0;
+        }
+        var top = dc.getHeight() * READ_TOP / 100;
+        var room = dc.getHeight() * (READ_BOTTOM - READ_TOP) / 100;
+        var width = dc.getWidth() * READ_WIDTH / 100;
+        var fonts = [Graphics.FONT_SMALL, Graphics.FONT_TINY, Graphics.FONT_XTINY];
+        var font = fonts[1];
+        var lines = Draw.wrap(dc, text, font, width);
+        for (var i = 0; i < fonts.size(); i++) {
+            var fit = Draw.wrap(dc, text, fonts[i], width);
+            if (fit.size() * dc.getFontHeight(fonts[i]) <= room) {
+                font = fonts[i];
+                lines = fit;
+                break;
+            }
+        }
+        var height = dc.getFontHeight(font);
+        var visible = room / height;
+        visible = visible < 1 ? 1 : visible;
+        _pages = (lines.size() + visible - 1) / visible;
+        _page = _page >= _pages ? _pages - 1 : _page;
+        var first = _page * visible;
+        var shown = lines.size() - first < visible ? lines.size() - first : visible;
+        // a single page sits in the middle of the room, the pages of a long one at the top
+        var y = top + (_pages == 1 ? (room - shown * height) / 2 : 0);
+        dc.setColor(Graphics.COLOR_WHITE, Graphics.COLOR_TRANSPARENT);
+        for (var i = 0; i < shown; i++) {
+            dc.drawText(dc.getWidth() / 2, y + i * height, font, lines[first + i], Graphics.TEXT_JUSTIFY_CENTER);
+        }
+        Draw.dots(dc, _pages, _page);
+    }
+
     function onUpdate(dc as Graphics.Dc) as Void {
         var face = CallScreen.face(_client);
         _shown = face.key();
@@ -226,9 +295,15 @@ class ComputerView extends WatchUi.View {
         dc.setColor(face.color, Graphics.COLOR_TRANSPARENT);
         var lower = face.body.length() > 0 ? face.body : face.who;
         var text = lower.length() > 0;
-        Draw.fitted(dc, text ? 32 : 45, face.headline, [Graphics.FONT_LARGE, Graphics.FONT_MEDIUM, Graphics.FONT_SMALL]);
-        if (text) {
-            Draw.paragraph(dc, lower, 44, 76);
+        _reading = face.reading;
+        if (face.reading) {
+            Draw.fitted(dc, 13, face.headline, [Graphics.FONT_SMALL, Graphics.FONT_XTINY]);
+            readAnswer(dc, face.body);
+        } else {
+            Draw.fitted(dc, text ? 32 : 45, face.headline, [Graphics.FONT_LARGE, Graphics.FONT_MEDIUM, Graphics.FONT_SMALL]);
+            if (text) {
+                Draw.paragraph(dc, lower, 44, 76);
+            }
         }
         if (face.foot.length() > 0) {
             dc.setColor(Graphics.COLOR_ORANGE, Graphics.COLOR_TRANSPARENT);
@@ -281,29 +356,13 @@ class ComputerDelegate extends WatchUi.BehaviorDelegate {
         return true;
     }
 
-    // The Up hold: a fresh start for the call.
+    // The Up hold: the call is handed over to the server and the screen returns to the menu.
     function onMenu() as Boolean {
-        var menu = new WatchUi.Menu2({:title => "Computer"});
-        menu.addItem(new WatchUi.MenuItem("New call", null, :reconnect, null));
-        WatchUi.pushView(menu, new ComputerMenuDelegate(_view), WatchUi.SLIDE_LEFT);
+        _view.detach();
         return true;
     }
 
     function onBack() as Boolean {
         return _view.back();
-    }
-}
-
-class ComputerMenuDelegate extends WatchUi.Menu2InputDelegate {
-    private var _view as ComputerView;
-
-    function initialize(view as ComputerView) {
-        Menu2InputDelegate.initialize();
-        _view = view;
-    }
-
-    function onSelect(item as WatchUi.MenuItem) as Void {
-        _view.reconnect();
-        WatchUi.popView(WatchUi.SLIDE_RIGHT);
     }
 }

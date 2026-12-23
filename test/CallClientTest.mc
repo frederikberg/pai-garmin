@@ -1,4 +1,5 @@
 import Toybox.Application.Storage;
+import Toybox.Communications;
 import Toybox.Lang;
 import Toybox.Test;
 
@@ -53,7 +54,19 @@ class FakeEnv extends CallEnv {
         if (url.find("/audio") != null && options[:body] != null) {
             audioBytes += (options[:body] as ByteArray).size();
         }
-        requests.add({:url => url, :params => params, :body => options[:body], :callback => callback, :open => true});
+        requests.add({:url => url, :params => params, :body => options[:body], :callback => callback, :open => true,
+            :method => options[:method]});
+    }
+
+    // How many hang-ups (DELETE requests) went out.
+    function deletes() as Number {
+        var n = 0;
+        for (var i = 0; i < requests.size(); i++) {
+            if (requests[i][:method] == Communications.HTTP_REQUEST_METHOD_DELETE) {
+                n += 1;
+            }
+        }
+        return n;
     }
 
     function asked(part as String) as Boolean {
@@ -413,11 +426,14 @@ function theGoToneSoundsWhenTheMicrophoneDeliversInEveryTurn(logger as Logger) a
     c.tick();
     env.clock = 3600;
     c.tick();
+    // the answer is over and nothing records until Start
+    var idle = io.captures == 1 && !c.recording && io.cues.size() == 2;
+    c.press();
     // turn 2: the microphone is on, but no tone and no "Speak" until it delivers
-    var waiting = io.captures == 2 && c.recording && !c.micLive && io.cues.size() == 2;
+    var waiting = io.captures == 2 && c.recording && !c.micLive && io.cues.size() == 3 && io.cues[2] == CallLogic.CUE_TAKEN;
     c.chunk(Kit.silence(100));
-    var second = io.cues.size() == 3 && io.cues[2] == CallLogic.CUE_YOUR_TURN && c.micLive;
-    return first && once && sentOnly && waiting && second;
+    var second = io.cues.size() == 4 && io.cues[3] == CallLogic.CUE_YOUR_TURN && c.micLive;
+    return first && once && sentOnly && idle && waiting && second;
 }
 
 (:test)
@@ -596,13 +612,14 @@ function aPlayerThatIsStillPlayingKeepsTheClockFromEndingTheAnswer(logger as Log
         env.clock = t;
         c.tick();
     }
-    var held = io.captures == 1 && !c.recording;
+    var held = io.captures == 1 && !c.recording && CallScreen.face(c).headline.equals("Speaking");
     io.busyNow = false;
     env.clock = 6500;
     c.tick();
     env.clock = 7000;
     c.tick();
-    return held && io.captures == 2;
+    // the player is done: the screen waits for Start, with the microphone off
+    return held && io.captures == 1 && !c.recording && CallScreen.face(c).headline.equals("Ready");
 }
 
 (:test)
@@ -643,7 +660,7 @@ function theLogGoesWhileTheAnswerPlays(logger as Logger) as Boolean {
 }
 
 (:test)
-function theNextTurnStartsAsSoonAsTheLastPieceEnds(logger as Logger) as Boolean {
+function theMicrophoneStaysOffAfterTheLastPieceUntilStart(logger as Logger) as Boolean {
     var env = new FakeEnv();
     var io = new FakeIo();
     var c = Kit.opened(env, io);
@@ -659,7 +676,12 @@ function theNextTurnStartsAsSoonAsTheLastPieceEnds(logger as Logger) as Boolean 
     c.piecePlayed(0);
     c.playbackIdle();
     c.answerEnded();
-    return waiting && io.captures == 2 && c.recording;
+    env.clock = 9000;
+    c.tick();
+    var idle = io.captures == 1 && !c.recording && io.cues.size() == 2 && CallScreen.face(c).headline.equals("Ready");
+    // Start is his move: the tap, then the microphone
+    c.press();
+    return waiting && idle && io.captures == 2 && c.recording;
 }
 
 (:test)
@@ -846,8 +868,9 @@ function inASessionsCallTheMicrophoneFollowsItsPhasesAndBackAsksForComputer(logg
     env.reply("/events", 200, {"cursor" => 4, "events" => [{"i" => 4, "state" => "recording", "owner" => "session", "session" => "Notes"}]});
     var held = io.captures == 3;
     env.reply("/events", 200, {"cursor" => 5, "events" => [{"i" => 5, "state" => "listening", "owner" => "computer", "session" => null}]});
-    return waiting && byPress && byPhase && tapped && waits && unsent && asked && told && held && !c.inSession() && io.captures == 4
-        && c.recording && CallScreen.face(c).who.equals("");
+    // Computer has the call again and waits for Start
+    return waiting && byPress && byPhase && tapped && waits && unsent && asked && told && held && !c.inSession() && io.captures == 3
+        && !c.recording && CallScreen.face(c).who.equals("") && CallScreen.face(c).headline.equals("Ready");
 }
 
 (:test)
@@ -891,7 +914,7 @@ function whenAWaitingSessionHasSpokenTheSpeakSignalSaysStartIsHisMove(logger as 
     c.playbackIdle();
     c.answerEnded();
     var buzzed = io.cues.size() == before + 1 && io.cues[before] == CallLogic.CUE_YOUR_TURN && !c.recording;
-    // with Computer the end of an answer starts the microphone, whose own signal follows
+    // with Computer the end of an answer changes nothing: no signal, no microphone until Start
     var env2 = new FakeEnv();
     var io2 = new FakeIo();
     var c2 = Kit.opened(env2, io2);
@@ -902,7 +925,7 @@ function whenAWaitingSessionHasSpokenTheSpeakSignalSaysStartIsHisMove(logger as 
     c2.piecePlayed(0);
     c2.playbackIdle();
     c2.answerEnded();
-    return buzzed && io2.cues.size() == before2 && c2.recording;
+    return buzzed && io2.cues.size() == before2 && !c2.recording && c2.press() && c2.recording;
 }
 
 (:test)
@@ -1079,14 +1102,16 @@ function theLastPiecesPlayedReportGoesBeforeAQuickReplysPress(logger as Logger) 
     env.reply("/events", 200, {"cursor" => 3, "events" => [{"i" => 1, "state" => "speaking"}, {"i" => 2, "piece" => 0, "ms" => 1500}, {"i" => 3, "state" => "listening"}]});
     env.reply("/piece/0", 200, Kit.silence(4000));
     env.settle();
-    // the answer ends and the next turn starts at once; the report goes before his short reply's press
+    // the answer ends, he starts the next turn; the report goes before his short reply's press
     c.piecePlayed(0);
     c.playbackIdle();
     c.answerEnded();
+    var idle = !c.recording;
+    c.press();
     // the poll that was out when the answer ended comes back with nothing
     env.reply("/events", 200, {"cursor" => 3, "events" => []});
     var report = env.paramsOf("/events");
-    var first = report != null && (report["played"] as Number?) == 0 && c.recording;
+    var first = idle && report != null && (report["played"] as Number?) == 0 && c.recording;
     env.replyOnly(200, {"cursor" => 3, "events" => []});
     c.chunk(Kit.silence(300));
     c.press();
@@ -1210,4 +1235,165 @@ function aPieceThatNeverArrivesIsCancelledAndTheAnswerGoesOn(logger as Logger) a
     logger.debug("piece asks " + asked + ", cancels " + env.cancels + ", notice " + c.notice);
     // each request given up on was cancelled, the piece was given up after two, and the call goes on
     return asked == 2 && env.cancels == 2 && !crowded && !c.moreToPlay() && c.stalled == null;
+}
+
+(:test)
+function theWholeAnswerStaysOnScreenOnceItHasPlayedUntilTheNextTurnBegins(logger as Logger) as Boolean {
+    var env = new FakeEnv();
+    var io = new FakeIo();
+    var c = Kit.opened(env, io);
+    Kit.turnSent(env, c);
+    env.reply("/events", 200, {"cursor" => 4, "events" => [{"i" => 1, "heard" => "weather tomorrow"}, {"i" => 2, "state" => "speaking"},
+        {"i" => 3, "piece" => 0, "ms" => 1500, "text" => "Rain from ten."}, {"i" => 4, "piece" => 1, "ms" => 1500, "text" => "Dry after two."}]});
+    env.reply("/piece/0", 200, Kit.silence(4000));
+    env.reply("/piece/1", 200, Kit.silence(4000));
+    c.noteGap(0, 0, false);
+    var first = CallScreen.face(c);
+    c.piecePlayed(0);
+    c.noteGap(1, 0, false);
+    var second = CallScreen.face(c);
+    c.piecePlayed(1);
+    c.playbackIdle();
+    env.settle();
+    env.reply("/events", 200, {"cursor" => 5, "events" => [{"i" => 5, "state" => "listening"}]});
+    c.answerEnded();
+    var idle = CallScreen.face(c);
+    // the same sentence told again by a repeated event is not added twice
+    env.settle();
+    env.reply("/events", 200, {"cursor" => 6, "events" => [{"i" => 6, "piece" => 1, "ms" => 1500, "text" => "Dry after two."}]});
+    var once = CallScreen.face(c).body.equals("Rain from ten. Dry after two.");
+    // Start begins his turn, and the answer is gone from the screen
+    c.press();
+    var next = CallScreen.face(c);
+    return first.body.equals("Rain from ten.") && !first.reading && second.body.equals("Dry after two.")
+        && idle.headline.equals("Ready") && idle.reading && idle.body.equals("Rain from ten. Dry after two.")
+        && idle.hint.equals("Start: speak") && once && next.headline.equals("Wait") && next.body.equals("") && !next.reading;
+}
+
+(:test)
+function aMicrophoneThatFailedIsStillTriedAgainByItself(logger as Logger) as Boolean {
+    var env = new FakeEnv();
+    var io = new FakeIo();
+    io.startResult = 2;
+    var c = Kit.opened(env, io);
+    var failed = !c.recording && io.captures == 0;
+    io.startResult = 0;
+    env.clock = 2500;
+    c.tick();
+    env.reply("/events", 200, {"cursor" => 1, "events" => [{"i" => 1, "state" => "listening"}]});
+    env.clock = 5000;
+    c.tick();
+    return failed && io.captures == 1 && c.recording;
+}
+
+(:test)
+function holdingUpWhileComputerThinksHandsTheCallOverAndSendsNoHangUp(logger as Logger) as Boolean {
+    var env = new FakeEnv();
+    var io = new FakeIo();
+    var c = Kit.opened(env, io);
+    Kit.turnSent(env, c);
+    env.reply("/events", 200, {"cursor" => 2, "events" => [{"i" => 1, "heard" => "add milk"}, {"i" => 2, "state" => "generating"}]});
+    var before = io.cues.size();
+    var taken = c.detach();
+    var tapped = io.cues.size() == before + 1 && io.cues[before] == CallLogic.CUE_TAKEN && CallScreen.face(c).headline.equals("Detaching");
+    // Start does nothing meanwhile, and a second hold neither
+    var blocked = !c.press() && !c.detach();
+    for (var i = 0; i < 5 && env.onlyOpen().find("/command") == null; i++) {
+        env.replyOnly(200, {"cursor" => 2, "events" => []});
+    }
+    var command = env.paramsOf("/command");
+    var sent = command != null && (command["action"] as String).equals("detach");
+    var open = !c.closed() && io.closedCalls == 0;
+    env.reply("/command", 200, {});
+    var last = io.cues[io.cues.size() - 1];
+    return taken && tapped && blocked && sent && open && last == CallLogic.CUE_DETACH && io.cues.indexOf(CallLogic.CUE_BYE) < 0
+        && c.closed() && io.closedCalls == 1 && env.deletes() == 0 && env.count("/command") == 1
+        && CallScreen.face(c).headline.equals("Detached");
+}
+
+(:test)
+function holdingUpWhileHeSpeaksSendsTheTurnFirstAndThenHandsTheCallOver(logger as Logger) as Boolean {
+    var env = new FakeEnv();
+    var io = new FakeIo();
+    var c = Kit.opened(env, io);
+    c.chunk(Kit.silence(300));
+    var before = io.cues.size();
+    c.detach();
+    // the microphone runs until it stops: no buzz into the recording
+    var silent = io.cues.size() == before && c.detaching;
+    c.captureEnded();
+    var audio = env.onlyOpen();
+    var turnFirst = audio.find("/audio") != null && audio.find("&end=") != null && !env.asked("/command");
+    env.replyOnly(200, {"next_seq" => 1, "turn" => "pressed"});
+    var sentBuzz = io.cues.indexOf(CallLogic.CUE_SENT) >= 0;
+    for (var i = 0; i < 5 && env.onlyOpen().find("/command") == null; i++) {
+        env.replyOnly(200, {"cursor" => 0, "events" => []});
+    }
+    var command = env.paramsOf("/command");
+    var then = command != null && (command["action"] as String).equals("detach");
+    env.reply("/command", 200, {});
+    // the server has the turn: the next opening of Computer does not offer it again
+    return silent && turnFirst && sentBuzz && then && c.closed() && Kept.waiting() == null && env.deletes() == 0
+        && io.cues[io.cues.size() - 1] == CallLogic.CUE_DETACH;
+}
+
+(:test)
+function aServerThatRefusesTheDetachKeepsTheCallAndSaysSo(logger as Logger) as Boolean {
+    var env = new FakeEnv();
+    var io = new FakeIo();
+    var c = Kit.opened(env, io);
+    Kit.turnSent(env, c);
+    env.reply("/events", 200, {"cursor" => 1, "events" => [{"i" => 1, "state" => "generating"}]});
+    c.detach();
+    for (var i = 0; i < 5 && env.onlyOpen().find("/command") == null; i++) {
+        env.replyOnly(200, {"cursor" => 1, "events" => []});
+    }
+    env.reply("/command", 422, {"detail" => "bad command"});
+    var face = CallScreen.face(c);
+    return !c.detaching && !c.closed() && io.cues[io.cues.size() - 1] == CallLogic.CUE_ERROR && face.body.equals("Cannot detach")
+        && env.deletes() == 0;
+}
+
+(:test)
+function theServerEndingTheCallWhileHeDetachesCountsAsDetached(logger as Logger) as Boolean {
+    var env = new FakeEnv();
+    var io = new FakeIo();
+    var c = Kit.opened(env, io);
+    Kit.turnSent(env, c);
+    // the events request is out: the detach waits behind it, and its answer says the call is over
+    c.detach();
+    env.reply("/events", 200, {"cursor" => 1, "events" => [{"i" => 1, "ended" => "detached"}]});
+    return c.closed() && c.detached && io.cues.indexOf(CallLogic.CUE_BYE) < 0 && io.cues[io.cues.size() - 1] == CallLogic.CUE_DETACH
+        && env.deletes() == 0;
+}
+
+(:test)
+function backWhileDetachingHangsUpAsUsual(logger as Logger) as Boolean {
+    var env = new FakeEnv();
+    var io = new FakeIo();
+    var c = Kit.opened(env, io);
+    Kit.turnSent(env, c);
+    c.detach();
+    c.bye();
+    return c.closed() && !c.detached && io.cues[io.cues.size() - 1] == CallLogic.CUE_BYE && env.deletes() == 1
+        && CallScreen.face(c).headline.equals("Hanging up");
+}
+
+(:test)
+function aKeptTurnQuestionOrANoCallHasNothingToDetach(logger as Logger) as Boolean {
+    var env = new FakeEnv();
+    var io = new FakeIo();
+    Trace.lines = [];
+    var c = new CallClient(io.io(), env);
+    io.client = c;
+    // nothing was said and no call exists yet
+    var nothing = !c.detach() && !c.detaching;
+    // a session's call detaches too
+    var env2 = new FakeEnv();
+    var io2 = new FakeIo();
+    var c2 = Kit.opened(env2, io2);
+    Kit.turnSent(env2, c2);
+    env2.reply("/events", 200, {"cursor" => 2, "events" => [{"i" => 1, "state" => "generating"}, {"i" => 2, "state" => "wake", "owner" => "session", "session" => "Notes"}]});
+    var session = c2.detach() && c2.detaching;
+    return nothing && session;
 }

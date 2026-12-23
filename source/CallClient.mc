@@ -186,6 +186,8 @@ class CallClient {
     const STALL_MS = 1500;
     // the length of a piece the server did not give one for
     const PIECE_MS_DEFAULT = 8000;
+    // the detach command is sent this often before the screen gives up and says so
+    const DETACH_TRIES = 3;
 
     enum {
         OPEN,
@@ -218,6 +220,19 @@ class CallClient {
     // what Computer did in its last turn, as the server's one sentence; it stays under "Speak" until
     // his next press
     var done as String = "";
+    // Computer's answer so far, one sentence after the other as the pieces are announced; it stays
+    // until his next turn begins
+    var answerText as String = "";
+    private var _lastText as Number = -1;
+    // Up was held: the call is handed over to the server to finish, and the screen leaves without a
+    // hang-up once the server has said so
+    var detaching as Boolean = false;
+    private var _detachOut as Boolean = false;
+    private var _detachTries as Number = 0;
+    // the server took the detach (or ended the call meanwhile): the hang-up sends no DELETE
+    var detached as Boolean = false;
+    // the microphone could not start, or failed: it is tried again by itself, with growing waits
+    private var _micRetry as Boolean = false;
     // the server ended the call: what still plays finishes, then the watch hangs up
     private var _ending as Boolean = false;
     // why recording stopped for good until Start is pressed
@@ -414,6 +429,7 @@ class CallClient {
             return;
         }
         asking = true;
+        detaching = false;
         _endPending = false;
         kept = false;
         Trace.add(ev, {"id" => turn["id"] as String, "age_s" => Time.now().value() - Kept.num(turn, "at"),
@@ -487,7 +503,7 @@ class CallClient {
             answer(true);
             return true;
         }
-        var action = CallLogic.pressAction(fatal != null || _closing || _ending || _leaving, stalled != null, recording,
+        var action = CallLogic.pressAction(fatal != null || _closing || _ending || _leaving || detaching, stalled != null, recording,
             busyAnswering(), _kept != null);
         if (action == CallLogic.PRESS_NONE) {
             return false;
@@ -537,15 +553,77 @@ class CallClient {
         return _endPending || _turnSent || _transcribing;
     }
 
-    // A new call in place of the current one. A turn of his that is open goes on in it.
-    function reconnect() as Void {
-        Trace.add("reconnect", null);
-        var old = _call;
-        resetCall();
-        _hangId = old;
-        if (_kept == null) {
-            begin();
+    // Up held: the call finishes on the server while the watch lets go of it. A turn being recorded
+    // is sent first, as Start sends it; the detach command follows once the server has the turn, and
+    // the screen leaves when the server has taken it, without hanging up. False when there is nothing
+    // to detach from or a question waits for his word.
+    function detach() as Boolean {
+        if (_closing || _ending || _leaving || detaching || fatal != null || asking || (_call == null && _kept == null)) {
+            return false;
         }
+        Trace.add("detach", {"recording" => recording, "bytes" => _turnBytes, "engine" => engine});
+        detaching = true;
+        _detachTries = 0;
+        if (recording || _captureOpen) {
+            if (recording) {
+                endTurn();
+            }
+        } else {
+            _io.cue.invoke(CallLogic.CUE_TAKEN);
+        }
+        // what plays stops now; the answer goes on without the watch
+        _io.stopPlayback.invoke();
+        dropPieces();
+        _expectPiece = false;
+        pump();
+        changed();
+        return true;
+    }
+
+    // The detach command goes once the server has the turn he spoke, and nothing else waits ahead of it.
+    private function sendDetachIfDrained() as Void {
+        if (!detaching || _detachOut || _closing || _ending || _call == null || _gone || _sync || recording || _captureOpen || _endPending
+                || _chunks.size() > 0 || _pressOut || _bodyEnd > 0 || _lanes[AUDIO].busy) {
+            return;
+        }
+        var turn = _kept;
+        if (turn != null && Kept.unsent(turn) > 0) {
+            return;
+        }
+        if (_detachTries >= DETACH_TRIES) {
+            Trace.add("detach_failed", null);
+            detaching = false;
+            setNotice("Cannot detach");
+            _io.cue.invoke(CallLogic.CUE_ERROR);
+            changed();
+            return;
+        }
+        _detachTries += 1;
+        _detachOut = true;
+        _commands.add({"action" => "detach"} as Dictionary<String, Object>);
+    }
+
+    // The server has the call: what it holds of his turn is its own now, and the watch lets go
+    // without a hang-up.
+    private function detachDone() as Void {
+        _detachOut = false;
+        Trace.add("detached", null);
+        var turn = _kept;
+        if (turn != null && turn["pressed"] instanceof Number) {
+            Kept.forget(turn);
+            _kept = null;
+        }
+        leftBy(true);
+    }
+
+    // The call is over for the watch: the bye buzz, or the detach buzz when the call lives on, and the hang-up.
+    private function leftBy(detach as Boolean) as Void {
+        if (_closing) {
+            return;
+        }
+        detached = detach;
+        _io.cue.invoke(detach ? CallLogic.CUE_DETACH : CallLogic.CUE_BYE);
+        hangUp();
     }
 
     // Back in Computer's call: the buzz that says the call is over, and the hang-up.
@@ -560,7 +638,7 @@ class CallClient {
     // call hangs up once the server has answered the press (or after HANG_AFTER_TURN_MS, with the
     // turn kept on the watch).
     function endAfterTurn() as Void {
-        if (_closing || _hangAfterTurnAt >= 0) {
+        if (_closing || _hangAfterTurnAt >= 0 || detaching) {
             return;
         }
         if (recording && _turnBytes > 0) {
@@ -592,7 +670,7 @@ class CallClient {
                 abandon(i);
             }
         }
-        _hangId = _call;
+        _hangId = detached ? null : _call;
         _call = null;
         _lanes[HANG].failures = 0;
         _lanes[HANG].notBefore = 0;
@@ -849,8 +927,8 @@ class CallClient {
         changed();
     }
 
-    // The player has played the last piece: the next turn starts now. Nothing is waited for, since the
-    // microphone takes a moment of its own to deliver.
+    // The player has played the last piece. A session in its recording phase starts the next turn
+    // now; with Computer the microphone stays off until Start.
     function answerEnded() as Void {
         if (_ending) {
             endCall();
@@ -1054,10 +1132,12 @@ class CallClient {
         _behind = false;
         _caughtUpAt = _turnStartedAt;
         kept = false;
+        _micRetry = false;
         _afterPress = _press;
         abandon(AUDIO);
         heard = "";
         spoken = "";
+        answerText = "";
         var started = _io.startCapture.invoke();
         if (started == 0) {
             recording = true;
@@ -1119,6 +1199,7 @@ class CallClient {
         _pressOut = false;
         _syncOut = false;
         _dropOut = null;
+        _detachOut = false;
         _bodyEnd = 0;
         _endPress = 0;
     }
@@ -1451,9 +1532,11 @@ class CallClient {
         }
     }
 
+    // The microphone starts by itself in a session's recording phase and again after it failed. After
+    // Computer's answer it stays off until Start.
     private function autoRecord(now as Number) as Void {
-        // Computer listens after every answer; a session's call records only in its recording phase
-        if (!_closing && !_ending && !_gone && _call != null && !recording && _kept == null && !_turnSent && !_leaving
+        if (!_closing && !_ending && !_gone && _call != null && !recording && _kept == null && !_turnSent && !_leaving && !detaching
+                && (inSession() || _micRetry)
                 && (engine.equals("listening") || engine.equals("recording"))
                 && !playbackActive && !moreToPlay() && now >= _autoAt && fatal == null && stalled == null
                 && !_io.busy.invoke()) {
@@ -1501,6 +1584,7 @@ class CallClient {
         cutParts((!recording && !_captureOpen) || (_endPending && _env.now() - _pressAt >= TAIL_WAIT_MS));
         sendPressIfDrained();
         sendBackIfDrained();
+        sendDetachIfDrained();
         var call = _call;
         if (_closing || _ending) {
             var hang = _hangId;
@@ -1562,10 +1646,10 @@ class CallClient {
         if (_commands.size() == 0 && audioDue() && ready(AUDIO)) {
             sendAudio(call);
         }
-        if (_pieces.size() > 0 && !recording && _unplayed < UNPLAYED_MAX && ready(PIECE)) {
+        if (_pieces.size() > 0 && !recording && !detaching && _unplayed < UNPLAYED_MAX && ready(PIECE)) {
             sendPiece(call);
         }
-        if (_expectPiece && !_eventsFirst && _pieces.size() == 0 && !recording && ready(PIECE)) {
+        if (_expectPiece && !_eventsFirst && _pieces.size() == 0 && !recording && !detaching && ready(PIECE)) {
             // the answer's first piece, asked for before the events announce it
             fetchPiece(call, _lastPiece + 1, 0, true);
         }
@@ -2017,6 +2101,8 @@ class CallClient {
                 }
             } else if ("press".equals(action) && id != null) {
                 pressAnswered(data);
+            } else if ("detach".equals(action)) {
+                detachDone();
             } else if (_turnSent) {
                 pressTaken();
             }
@@ -2169,6 +2255,12 @@ class CallClient {
                 }
             } else if ("press".equals(action) && id != null) {
                 refusedTurn();
+            } else if ("detach".equals(action)) {
+                // a server that refuses it keeps the call: the screen says so and stays
+                Trace.add("detach_refused", null);
+                detaching = false;
+                setNotice("Cannot detach");
+                _io.cue.invoke(CallLogic.CUE_ERROR);
             } else {
                 _turnSent = false;
             }
@@ -2213,6 +2305,7 @@ class CallClient {
     // stays on screen. A fatal reason ends Computer; a stalled one waits for Start.
     private function stopForGood(reason as String, retryable as Boolean) as Void {
         Trace.add("stopped", {"reason" => reason});
+        detaching = false;
         if (retryable) {
             stalled = reason;
         } else {
@@ -2228,6 +2321,7 @@ class CallClient {
     // on screen until Start tries again.
     private function recordFailed(cause as String) as Void {
         _failStreak += 1;
+        _micRetry = true;
         var wait = 2000 * _failStreak;
         _autoAt = _env.now() + (wait > 30000 ? 30000 : wait);
         Trace.add("record_failed", {"cause" => cause, "n" => _failStreak});
@@ -2307,6 +2401,10 @@ class CallClient {
             var ms = e["ms"] as Object?;
             var text = e["text"] as Object?;
             if (text instanceof String && !inSession()) {
+                if (piece > _lastText) {
+                    _lastText = piece;
+                    answerText = answerText.length() > 0 ? answerText + " " + text : text;
+                }
                 // also for a piece that was fetched ahead of this event, and may be playing already
                 if (piece == _playingN && playbackActive) {
                     spoken = text;
@@ -2373,9 +2471,9 @@ class CallClient {
         if (_closing) {
             return;
         }
-        Trace.add("bye", null);
-        _io.cue.invoke(CallLogic.CUE_BYE);
-        hangUp();
+        Trace.add("bye", {"detaching" => detaching});
+        // the server ending the call while he detached is the detach done: nothing is left to hang up
+        leftBy(detaching);
     }
 
     // The server does not know the call any more: a new one takes its place, sooner or later; losses
@@ -2448,6 +2546,8 @@ class CallClient {
         engine = "";
         heard = "";
         done = "";
+        answerText = "";
+        _lastText = -1;
         playbackActive = false;
         for (var i = 0; i < _lanes.size(); i++) {
             if (i != LOG && i != HANG) {

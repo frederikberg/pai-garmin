@@ -41,6 +41,61 @@ module Draw {
         area.draw(dc);
     }
 
+    // The text broken into lines no wider than width in the font, at the spaces; a word wider than a line
+    // is cut where it no longer fits.
+    function wrap(dc as Graphics.Dc, text as String, font as Graphics.FontType, width as Number) as Array<String> {
+        var lines = [] as Array<String>;
+        var line = "";
+        var rest = text;
+        while (rest.length() > 0) {
+            var at = rest.find(" ");
+            var word = at == null ? rest : rest.substring(0, at) as String;
+            rest = at == null ? "" : rest.substring(at + 1, null) as String;
+            if (word.length() == 0) {
+                continue;
+            }
+            var joined = line.length() > 0 ? line + " " + word : word;
+            if (dc.getTextWidthInPixels(joined, font) <= width) {
+                line = joined;
+                continue;
+            }
+            if (line.length() > 0) {
+                lines.add(line);
+            }
+            line = word;
+            while (line.length() > 1 && dc.getTextWidthInPixels(line, font) > width) {
+                var n = line.length() - 1;
+                while (n > 1 && dc.getTextWidthInPixels(line.substring(0, n) as String, font) > width) {
+                    n -= 1;
+                }
+                lines.add(line.substring(0, n) as String);
+                line = line.substring(n, null) as String;
+            }
+        }
+        if (line.length() > 0) {
+            lines.add(line);
+        }
+        return lines;
+    }
+
+    // Small dots on the left edge, one per page, the current one filled.
+    function dots(dc as Graphics.Dc, count as Number, current as Number) as Void {
+        if (count < 2) {
+            return;
+        }
+        var x = dc.getWidth() * 6 / 100;
+        var step = dc.getHeight() * 6 / 100;
+        var y0 = dc.getHeight() / 2 - step * (count - 1) / 2;
+        for (var i = 0; i < count; i++) {
+            dc.setColor(i == current ? Graphics.COLOR_WHITE : Graphics.COLOR_LT_GRAY, Graphics.COLOR_TRANSPARENT);
+            if (i == current) {
+                dc.fillCircle(x, y0 + i * step, 4);
+            } else {
+                dc.drawCircle(x, y0 + i * step, 3);
+            }
+        }
+    }
+
     // Text centred on y (percent of the height) in the first font whose width fits the round
     // screen at that height, or the last one when none does.
     function fitted(dc as Graphics.Dc, y as Number, text as String, fonts as Array<Graphics.FontType>) as Void {
