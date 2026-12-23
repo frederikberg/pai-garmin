@@ -678,7 +678,9 @@ function theMicrophoneStaysOffAfterTheLastPieceUntilStart(logger as Logger) as B
     c.answerEnded();
     env.clock = 9000;
     c.tick();
-    var idle = io.captures == 1 && !c.recording && io.cues.size() == 2 && CallScreen.face(c).headline.equals("Ready");
+    // the one short buzz says Start is his move
+    var idle = io.captures == 1 && !c.recording && io.cues.size() == 3 && io.cues[2] == CallLogic.CUE_YOUR_TURN
+        && CallScreen.face(c).headline.equals("Ready");
     // Start is his move: the tap, then the microphone
     c.press();
     return waiting && idle && io.captures == 2 && c.recording;
@@ -914,7 +916,7 @@ function whenAWaitingSessionHasSpokenTheSpeakSignalSaysStartIsHisMove(logger as 
     c.playbackIdle();
     c.answerEnded();
     var buzzed = io.cues.size() == before + 1 && io.cues[before] == CallLogic.CUE_YOUR_TURN && !c.recording;
-    // with Computer the end of an answer changes nothing: no signal, no microphone until Start
+    // with Computer the same signal, and no microphone until Start
     var env2 = new FakeEnv();
     var io2 = new FakeIo();
     var c2 = Kit.opened(env2, io2);
@@ -925,7 +927,8 @@ function whenAWaitingSessionHasSpokenTheSpeakSignalSaysStartIsHisMove(logger as 
     c2.piecePlayed(0);
     c2.playbackIdle();
     c2.answerEnded();
-    return buzzed && io2.cues.size() == before2 && !c2.recording && c2.press() && c2.recording;
+    return buzzed && io2.cues.size() == before2 + 1 && io2.cues[before2] == CallLogic.CUE_YOUR_TURN && !c2.recording
+        && c2.press() && c2.recording;
 }
 
 (:test)

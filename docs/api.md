@@ -200,7 +200,7 @@ The watch signals by itself, never from the network, with buzzes only (no sound 
 
 | Signal | Buzz | When |
 |---|---|---|
-| speak | one short buzz (120 ms) | the microphone delivers its first data of a turn, which is when the screen says *Speak*; also when a waiting session has finished speaking (Start is the next move) |
+| speak | one short buzz (120 ms) | the microphone delivers its first data of a turn, which is when the screen says *Speak*; also when a waiting session, or Computer, has finished speaking (Start is the next move) |
 | sent | two short buzzes | the server has the turn Start ended: its answer to the press says `taken` or `pressed` |
 | kept | one long buzz (400 ms) | the watch has the turn and the server not yet: no answer to the press four seconds after the microphone stopped, or at once when the link is known to be down; also when a kept turn waits for the wearer's word (the server holds it back as old, or an earlier call left it) |
 | tap | one very short buzz (40 ms) | Start cut an answer, began a turn (in a session's call, after a press that had nothing to answer), tried again after a stop, answered a kept turn's question, or a send found nothing recorded; Back in a session's call asked for Computer, or dropped a kept turn. It comes at the press; the speak buzz follows when the microphone delivers |
