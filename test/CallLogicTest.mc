@@ -91,3 +91,22 @@ function theDetachBuzzIsALongOneAndAShortOne(logger as Logger) as Boolean {
     return detach.size() == 3 && detach[0][1] > detach[2][1] * 2 && detach[1][0] == 0 && detach.size() != bye.size()
         && CallLogic.cueName(CallLogic.CUE_DETACH).equals("detached");
 }
+
+(:test)
+function theAnswerEndBuzzIsNotAnyOtherBuzz(logger as Logger) as Boolean {
+    var end = CallLogic.buzz(CallLogic.CUE_ANSWER_END);
+    var all = [CallLogic.CUE_SENT, CallLogic.CUE_YOUR_TURN, CallLogic.CUE_ERROR, CallLogic.CUE_BYE, CallLogic.CUE_TAKEN,
+        CallLogic.CUE_KEPT, CallLogic.CUE_DETACH];
+    var distinct = true;
+    for (var i = 0; i < all.size(); i++) {
+        var other = CallLogic.buzz(all[i]);
+        var same = other.size() == end.size();
+        for (var j = 0; same && j < end.size(); j++) {
+            same = other[j][0] == end[j][0] && other[j][1] == end[j][1];
+        }
+        distinct = distinct && !same;
+    }
+    // three very short buzzes: nothing like the single one that says the microphone is live
+    return distinct && end.size() == 5 && end[0][1] * 2 < CallLogic.buzz(CallLogic.CUE_YOUR_TURN)[0][1]
+        && CallLogic.cueName(CallLogic.CUE_ANSWER_END).equals("answer");
+}

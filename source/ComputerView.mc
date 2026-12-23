@@ -23,9 +23,10 @@ class ComputerView extends WatchUi.View {
     const VOLUME_KEY = "volume";
     // the width of the ring that carries the state's colour
     const RING = 10;
-    // where a read answer stands on the round screen, in percent of its height and width
-    const READ_TOP = 23;
-    const READ_BOTTOM = 79;
+    // where words stand on the round screen, in percent of its height and width; the line under
+    // them (a notice, the link) has the strip below READ_BOTTOM to itself
+    const READ_TOP = 19;
+    const READ_BOTTOM = 75;
     const READ_WIDTH = 68;
 
     private var _client as CallClient;
@@ -190,6 +191,9 @@ class ComputerView extends WatchUi.View {
     function leave() as Void {
         if (!_left) {
             _left = true;
+            if (_client.detached) {
+                Home.note(:computer, _client.unconfirmed ? "Not confirmed" : "Goes on in app");
+            }
             Home.close(self, _onScreen);
         }
     }
@@ -244,9 +248,11 @@ class ComputerView extends WatchUi.View {
         }
     }
 
-    // The answer in the middle of the round screen: in the largest font that shows all of it, else in
-    // pages of the middle one, whose dots stand on the left edge.
-    private function readAnswer(dc as Graphics.Dc, text as String) as Void {
+    // Words in the middle of the round screen, in the largest font that shows all of them. An
+    // answer that needs more than one page is cut into pages of the middle font at the ends of
+    // sentences, whose dots stand on the left edge; what the call hears or says is never paged: when
+    // even the smallest font cannot hold it, its end shows, since that is what he checks.
+    private function readWords(dc as Graphics.Dc, text as String, paged as Boolean) as Void {
         if (!text.equals(_read)) {
             _read = text;
             _page = 0;
@@ -255,31 +261,57 @@ class ComputerView extends WatchUi.View {
         var room = dc.getHeight() * (READ_BOTTOM - READ_TOP) / 100;
         var width = dc.getWidth() * READ_WIDTH / 100;
         var fonts = [Graphics.FONT_SMALL, Graphics.FONT_TINY, Graphics.FONT_XTINY];
-        var font = fonts[1];
-        var lines = Draw.wrap(dc, text, font, width);
+        var font = paged ? fonts[1] : fonts[2];
+        var rows = room / dc.getFontHeight(font);
+        var pages = [] as Array<Array<String>>;
+        if (paged) {
+            pages = Draw.pages(dc, text, font, width, rows < 1 ? 1 : rows);
+        } else {
+            pages = [Draw.wrapRound(dc, text, font, top, dc.getFontHeight(font), RING - 2)] as Array<Array<String>>;
+        }
         for (var i = 0; i < fonts.size(); i++) {
-            var fit = Draw.wrap(dc, text, fonts[i], width);
-            if (fit.size() * dc.getFontHeight(fonts[i]) <= room) {
+            var height = dc.getFontHeight(fonts[i]);
+            var fit = room / height;
+            var found = paged ? Draw.pages(dc, text, fonts[i], width, fit < 1 ? 1 : fit)
+                : [Draw.wrapRound(dc, text, fonts[i], top, height, RING - 2)] as Array<Array<String>>;
+            if (found.size() == 1 && found[0].size() * height <= room) {
                 font = fonts[i];
-                lines = fit;
+                pages = found;
                 break;
             }
         }
         var height = dc.getFontHeight(font);
-        var visible = room / height;
-        visible = visible < 1 ? 1 : visible;
-        _pages = (lines.size() + visible - 1) / visible;
-        _page = _page >= _pages ? _pages - 1 : _page;
-        var first = _page * visible;
-        var shown = lines.size() - first < visible ? lines.size() - first : visible;
+        var shown = pages[0];
+        if (paged) {
+            _pages = pages.size();
+            _page = _page >= _pages ? _pages - 1 : _page;
+            shown = pages[_page];
+        } else {
+            var fits = room / height;
+            fits = fits < 1 ? 1 : fits;
+            if (shown.size() > fits) {
+                shown = shown.slice(shown.size() - fits, null) as Array<String>;
+                shown[0] = "..." + shown[0];
+            }
+            _pages = 1;
+            _page = 0;
+        }
         // a single page sits in the middle of the room, the pages of a long one at the top
-        var y = top + (_pages == 1 ? (room - shown * height) / 2 : 0);
+        var y = top + (_pages == 1 ? (room - shown.size() * height) / 2 : 0);
         dc.setColor(Graphics.COLOR_WHITE, Graphics.COLOR_TRANSPARENT);
-        for (var i = 0; i < shown; i++) {
-            dc.drawText(dc.getWidth() / 2, y + i * height, font, lines[first + i], Graphics.TEXT_JUSTIFY_CENTER);
+        for (var i = 0; i < shown.size(); i++) {
+            dc.drawText(dc.getWidth() / 2, y + i * height, font, shown[i], Graphics.TEXT_JUSTIFY_CENTER);
         }
         // inside the ring that carries the state's colour
         Draw.dots(dc, _pages, _page, 12);
+    }
+
+    // The heading of a read answer, with where in its pages he is once there are several.
+    private function heading(face as Face) as String {
+        if (!face.reading || _pages < 2) {
+            return face.headline;
+        }
+        return face.headline + " " + (_page + 1) + "/" + _pages + (_page == _pages - 1 ? " end" : "");
     }
 
     function onUpdate(dc as Graphics.Dc) as Void {
@@ -297,9 +329,20 @@ class ComputerView extends WatchUi.View {
         var lower = face.body.length() > 0 ? face.body : face.who;
         var text = lower.length() > 0;
         _reading = face.reading;
-        if (face.reading) {
-            Draw.fitted(dc, 13, face.headline, [Graphics.FONT_SMALL, Graphics.FONT_XTINY]);
-            readAnswer(dc, face.body);
+        var hint = face.hint;
+        if (face.reading || face.said) {
+            if (face.reading) {
+                readWords(dc, face.body, true);
+                if (_pages > 1 && _page < _pages - 1) {
+                    // Up and Down turn pages here, not the volume
+                    hint = "Down: more";
+                }
+            } else {
+                _pages = 1;
+                readWords(dc, face.body, false);
+            }
+            dc.setColor(face.color, Graphics.COLOR_TRANSPARENT);
+            Draw.fitted(dc, 13, heading(face), [Graphics.FONT_SMALL, Graphics.FONT_XTINY]);
         } else {
             Draw.fitted(dc, text ? 32 : 45, face.headline, [Graphics.FONT_LARGE, Graphics.FONT_MEDIUM, Graphics.FONT_SMALL]);
             if (text) {
@@ -310,8 +353,8 @@ class ComputerView extends WatchUi.View {
             dc.setColor(Graphics.COLOR_ORANGE, Graphics.COLOR_TRANSPARENT);
             dc.drawText(w / 2, h * 79 / 100, Graphics.FONT_XTINY, face.foot, Graphics.TEXT_JUSTIFY_CENTER | Graphics.TEXT_JUSTIFY_VCENTER);
         }
-        if (face.hint.length() > 0) {
-            Draw.hint(dc, face.hint);
+        if (hint.length() > 0) {
+            Draw.hint(dc, hint);
         }
     }
 }

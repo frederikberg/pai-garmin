@@ -188,6 +188,8 @@ class CallClient {
     const PIECE_MS_DEFAULT = 8000;
     // the detach command is sent this often before the screen gives up and says so
     const DETACH_TRIES = 3;
+    // the screen waits this long for the server to take the detach, then leaves without it
+    const DETACH_WAIT_MS = 10000;
 
     enum {
         OPEN,
@@ -231,6 +233,9 @@ class CallClient {
     private var _detachTries as Number = 0;
     // the server took the detach (or ended the call meanwhile): the hang-up sends no DELETE
     var detached as Boolean = false;
+    // the watch left without the server's word: the call may go on or not, the turn stays kept
+    var unconfirmed as Boolean = false;
+    private var _detachAt as Number = 0;
     // the microphone could not start, or failed: it is tried again by itself, with growing waits
     private var _micRetry as Boolean = false;
     // the server ended the call: what still plays finishes, then the watch hangs up
@@ -564,6 +569,7 @@ class CallClient {
         Trace.add("detach", {"recording" => recording, "bytes" => _turnBytes, "engine" => engine});
         detaching = true;
         _detachTries = 0;
+        _detachAt = _env.now();
         if (recording || _captureOpen) {
             if (recording) {
                 endTurn();
@@ -614,6 +620,17 @@ class CallClient {
             _kept = null;
         }
         leftBy(true);
+    }
+
+    // The server has not taken the detach in time (a bad link): the watch leaves anyway, with the
+    // error cue, since nothing says the call goes on. No hang-up request goes out, so a call that is
+    // still working is not cut; what he pressed stays on the watch as a kept turn.
+    private function detachTimedOut() as Void {
+        Trace.add("detach_timeout", {"kept" => _kept != null});
+        unconfirmed = true;
+        detached = true;
+        _io.cue.invoke(CallLogic.CUE_ERROR);
+        hangUp();
     }
 
     // The call is over for the watch: the bye buzz, or the detach buzz when the call lives on, and the hang-up.
@@ -938,8 +955,8 @@ class CallClient {
         var waits = inSession() ? engine.equals("wake") : engine.equals("listening");
         if (waits && !recording && !moreToPlay() && !_closing && !detaching) {
             // a session that waits, or Computer once it has spoken, records nothing by itself: the
-            // signal says Start is his move
-            _io.cue.invoke(CallLogic.CUE_YOUR_TURN);
+            // signal says Start is his move, and is not the one that says the microphone is live
+            _io.cue.invoke(CallLogic.CUE_ANSWER_END);
         }
     }
 
@@ -984,11 +1001,11 @@ class CallClient {
         return _pieces.size() > 0 || _lanes[PIECE].busy;
     }
 
-    // The failing lane with its count; empty while every request gets through.
+    // Said while any request needs a retry; empty while every request gets through.
     function linkTrouble() as String {
         for (var i = 0; i < _lanes.size(); i++) {
             if (_lanes[i].failures > 0 && i != LOG) {
-                return _lanes[i].name + " retry " + _lanes[i].failures;
+                return "link trouble";
             }
         }
         return "";
@@ -1461,6 +1478,9 @@ class CallClient {
         _lastTick = now;
         if (_hangAfterTurnAt >= 0 && !_closing && now - _hangAfterTurnAt > HANG_AFTER_TURN_MS) {
             hangUp();
+        }
+        if (detaching && !_closing && now - _detachAt > DETACH_WAIT_MS) {
+            detachTimedOut();
         }
         for (var i = 0; i < _lanes.size(); i++) {
             var lane = _lanes[i];

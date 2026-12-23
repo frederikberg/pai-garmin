@@ -13,6 +13,8 @@ module Home {
     // Ticks a reset may take: more screens than the app ever stacks above the menu, with room for
     // slow pops.
     const MAX_DEPTH = 20;
+    // how long the Computer entry carries a note of its own
+    const NOTE_MS = 10000;
 
     var menu as WatchUi.Menu2? = null;
     var resetsLeft as Number = 0;
@@ -26,6 +28,8 @@ module Home {
     // a screen that wanted to close while it was not on top (hidden, under a notification or its own
     // menu); it closes once it is shown again
     var pendingPop as Object? = null;
+    // the job that ends the note on the Computer entry, -1 when none waits
+    var noteJob as Number = -1;
 
     function create() as [WatchUi.Menu2, WatchUi.Menu2InputDelegate] {
         var menu = new WatchUi.Menu2({:title => "PAI"});
@@ -74,6 +78,20 @@ module Home {
                 redraw();
             }
         }
+    }
+
+    // An entry says something for NOTE_MS, then returns to what it usually says.
+    function note(id as Symbol, text as String) as Void {
+        relabel(id, text);
+        if (noteJob >= 0) {
+            Later.cancel(noteJob);
+        }
+        noteJob = Later.at(NOTE_MS, new HomeNoteEnd().method(:run));
+    }
+
+    function noteEnd() as Void {
+        noteJob = -1;
+        showKept();
     }
 
     // Whether the app, back after a hide of hiddenMs, keeps the screen it had.
@@ -133,6 +151,15 @@ class HomeClose {
 
     function run() as Void {
         Home.closePending();
+    }
+}
+
+class HomeNoteEnd {
+    function initialize() {
+    }
+
+    function run() as Void {
+        Home.noteEnd();
     }
 }
 

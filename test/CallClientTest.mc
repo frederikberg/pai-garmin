@@ -678,8 +678,8 @@ function theMicrophoneStaysOffAfterTheLastPieceUntilStart(logger as Logger) as B
     c.answerEnded();
     env.clock = 9000;
     c.tick();
-    // the one short buzz says Start is his move
-    var idle = io.captures == 1 && !c.recording && io.cues.size() == 3 && io.cues[2] == CallLogic.CUE_YOUR_TURN
+    // the answer's own buzz says Start is his move, not the one that says the microphone is live
+    var idle = io.captures == 1 && !c.recording && io.cues.size() == 3 && io.cues[2] == CallLogic.CUE_ANSWER_END
         && CallScreen.face(c).headline.equals("Ready");
     // Start is his move: the tap, then the microphone
     c.press();
@@ -904,7 +904,7 @@ function afterThePressTheAudioWaitsAMomentForTheMicrophonesLastData(logger as Lo
 }
 
 (:test)
-function whenAWaitingSessionHasSpokenTheSpeakSignalSaysStartIsHisMove(logger as Logger) as Boolean {
+function whenAnAnswerHasEndedItsOwnSignalSaysStartIsHisMove(logger as Logger) as Boolean {
     var env = new FakeEnv();
     var io = new FakeIo();
     var c = Kit.opened(env, io);
@@ -915,7 +915,7 @@ function whenAWaitingSessionHasSpokenTheSpeakSignalSaysStartIsHisMove(logger as 
     c.piecePlayed(0);
     c.playbackIdle();
     c.answerEnded();
-    var buzzed = io.cues.size() == before + 1 && io.cues[before] == CallLogic.CUE_YOUR_TURN && !c.recording;
+    var buzzed = io.cues.size() == before + 1 && io.cues[before] == CallLogic.CUE_ANSWER_END && !c.recording;
     // with Computer the same signal, and no microphone until Start
     var env2 = new FakeEnv();
     var io2 = new FakeIo();
@@ -927,7 +927,7 @@ function whenAWaitingSessionHasSpokenTheSpeakSignalSaysStartIsHisMove(logger as 
     c2.piecePlayed(0);
     c2.playbackIdle();
     c2.answerEnded();
-    return buzzed && io2.cues.size() == before2 + 1 && io2.cues[before2] == CallLogic.CUE_YOUR_TURN && !c2.recording
+    return buzzed && io2.cues.size() == before2 + 1 && io2.cues[before2] == CallLogic.CUE_ANSWER_END && !c2.recording
         && c2.press() && c2.recording;
 }
 
@@ -1353,8 +1353,25 @@ function aServerThatRefusesTheDetachKeepsTheCallAndSaysSo(logger as Logger) as B
     }
     env.reply("/command", 422, {"detail" => "bad command"});
     var face = CallScreen.face(c);
-    return !c.detaching && !c.closed() && io.cues[io.cues.size() - 1] == CallLogic.CUE_ERROR && face.body.equals("Cannot detach")
-        && env.deletes() == 0;
+    return !c.detaching && !c.closed() && io.cues[io.cues.size() - 1] == CallLogic.CUE_ERROR && face.foot.equals("Cannot detach")
+        && face.body.equals(c.heard) && env.deletes() == 0;
+}
+
+(:test)
+function aDetachTheServerNeverTakesLetsTheWatchLeaveWithTheErrorCue(logger as Logger) as Boolean {
+    var env = new FakeEnv();
+    var io = new FakeIo();
+    var c = Kit.opened(env, io);
+    Kit.turnSent(env, c);
+    env.reply("/events", 200, {"cursor" => 1, "events" => [{"i" => 1, "state" => "generating"}]});
+    var start = env.clock;
+    c.detach();
+    var waiting = c.detaching && !c.closed();
+    // the link is bad: no answer comes, the clock passes the deadline
+    env.clock = start + 11000;
+    c.tick();
+    return waiting && c.closed() && c.detached && c.unconfirmed && io.cues[io.cues.size() - 1] == CallLogic.CUE_ERROR
+        && CallScreen.face(c).headline.equals("Not confirmed") && env.deletes() == 0;
 }
 
 (:test)
@@ -1399,4 +1416,16 @@ function aKeptTurnQuestionOrANoCallHasNothingToDetach(logger as Logger) as Boole
     env2.reply("/events", 200, {"cursor" => 2, "events" => [{"i" => 1, "state" => "generating"}, {"i" => 2, "state" => "wake", "owner" => "session", "session" => "Notes"}]});
     var session = c2.detach() && c2.detaching;
     return nothing && session;
+}
+
+(:test)
+function aNoticeStandsUnderTheWordsHeReadsNotOverThem(logger as Logger) as Boolean {
+    var env = new FakeEnv();
+    var io = new FakeIo();
+    var c = Kit.opened(env, io);
+    Kit.turnSent(env, c);
+    env.reply("/events", 200, {"cursor" => 2, "events" => [{"i" => 1, "state" => "generating"}, {"i" => 2, "heard" => "Will it rain tonight"}]});
+    c.say("Volume 60");
+    var face = CallScreen.face(c);
+    return face.headline.equals("Thinking") && face.said && face.body.equals("Will it rain tonight") && face.foot.equals("Volume 60");
 }

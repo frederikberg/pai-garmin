@@ -7,6 +7,10 @@ All notable changes are documented here. The format follows [Keep a Changelog](h
 ### Changed
 
 - Computer stays idle once its answer has played: *Ready*, microphone off, one short buzz saying Start is your move, and the whole answer on screen until the next turn begins; Start begins that turn, as it ends one and cuts an answer. A long answer is paged, Down and Up turn the pages (the volume otherwise). The first turn of a call still starts by itself; a session's call in its recording phase does too.
+- The end of an answer has a buzz of its own, three very short ones; the single short *speak* buzz means only that the microphone is live. A session's call that has finished speaking uses it too.
+- While Computer thinks or speaks, the whole question or sentence shows, in the largest type that holds it (its end when even the smallest does not). Messages such as a volume change and the link note show under the text instead of over it; the link note says *link trouble*.
+- A long answer is paged at the ends of sentences, the heading counts the pages (*Ready 2/4*, *end* on the last), the hint says *Down: more*, and the dots are larger.
+- A detach the server does not take within ten seconds no longer hangs: the watch leaves with the error buzz and the menu says *Not confirmed*; a taken detach says *Goes on in app* for a moment.
 - Holding Up on the Computer screen detaches: the turn being spoken is sent, the server takes the call over (`{"action": "detach"}`, `docs/api.md`, Detach) and finishes it, and the watch returns to the menu without hanging up, with a long and a short buzz. The menu with *New call* is gone: leave with Back and open Computer again.
 
 ## [0.8.6] - 2026-12-18

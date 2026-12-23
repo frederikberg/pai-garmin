@@ -10,13 +10,15 @@ class Face {
     var body as String = "";
     // the body is Computer's whole answer, read while the call waits for Start
     var reading as Boolean = false;
+    // the body is what Computer's call hears or says right now, shown whole in the same place
+    var said as Boolean = false;
     // the session the call is with, in a session's call
     var who as String = "";
     var hint as String = "";
     var foot as String = "";
 
     function key() as String {
-        return headline + "|" + color + "|" + body + "|" + reading + "|" + who + "|" + hint + "|" + foot;
+        return headline + "|" + color + "|" + body + "|" + reading + "|" + said + "|" + who + "|" + hint + "|" + foot;
     }
 }
 
@@ -35,7 +37,7 @@ module CallScreen {
             f.who = c.sessionTitle.length() > 0 ? c.sessionTitle : "Session";
         }
         if (c.closed() || c.ending()) {
-            f.headline = c.detached ? "Detached" : "Hanging up";
+            f.headline = c.unconfirmed ? "Not confirmed" : (c.detached ? "Detached" : "Hanging up");
             f.color = Graphics.COLOR_LT_GRAY;
         } else if (fatal != null) {
             f.headline = "Unavailable";
@@ -85,12 +87,16 @@ module CallScreen {
         } else if (c.engine.equals("speaking") || c.playbackActive) {
             f.headline = "Speaking";
             f.color = Graphics.COLOR_BLUE;
-            f.body = session ? "" : c.spoken;
+            // until the first sentence of the answer is known his question stays, so the screen does not
+            // empty and fill
+            f.body = session ? "" : (c.spoken.length() > 0 || c.answerText.length() > 0 ? c.spoken : c.heard);
+            f.said = !session;
             f.hint = "Start: interrupt";
         } else if (c.engine.equals("generating")) {
             f.headline = "Thinking";
             f.color = Graphics.COLOR_YELLOW;
             f.body = session ? "" : c.heard;
+            f.said = !session;
             f.hint = "Start: interrupt";
         } else {
             // a session that waits for what comes, or Computer once its answer has played: the microphone
@@ -103,16 +109,21 @@ module CallScreen {
             f.hint = "Start: speak";
         }
         var notice = c.notice;
-        if (notice != null) {
-            // a notice is short-lived and says what just happened: it goes over the text and the name
+        var words = f.reading || f.said;
+        if (notice != null && !words) {
+            // a notice is short-lived and says what just happened: it goes over the name and the
+            // short text of a state
             f.body = notice;
-            f.reading = false;
         }
         var keeping = c.keepingS();
         if (c.asking) {
             return f;
         }
         f.foot = keeping > 0 ? "no link · keeping " + (keeping / 60) + ":" + (keeping % 60).format("%02d") : c.linkTrouble();
+        if (notice != null && words) {
+            // beside words he reads it stands under them, never over them
+            f.foot = notice;
+        }
         return f;
     }
 }

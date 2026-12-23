@@ -118,3 +118,10 @@ function textNearTheEdgeOfARoundScreenGetsLessWidth(logger as Logger) as Boolean
     logger.debug("middle " + middle + ", high " + high + ", square " + square);
     return middle > 200 && high < 170 && high > 100 && square > middle && Draw.chord(260, 260, true, 2, 20) == 0;
 }
+
+(:test)
+function textIsCutIntoSentencesAtTheirEnds(logger as Logger) as Boolean {
+    var s = Draw.sentences("Rain at ten. Take the jacket! Is it dry later? Yes, after two");
+    return s.size() == 4 && s[0].equals("Rain at ten.") && s[1].equals("Take the jacket!") && s[2].equals("Is it dry later?")
+        && s[3].equals("Yes, after two") && Draw.sentences("").size() == 0;
+}
