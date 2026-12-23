@@ -396,7 +396,7 @@ class WeatherView extends WatchUi.View {
                 current = i;
             }
         }
-        Draw.dots(dc, all.size(), current);
+        Draw.dots(dc, all.size(), current, 6);
     }
 
     // A page's last line (the radar page's first): that a request runs, or that the answer on screen

@@ -78,20 +78,21 @@ module Draw {
         return lines;
     }
 
-    // Small dots on the left edge, one per page, the current one filled.
-    function dots(dc as Graphics.Dc, count as Number, current as Number) as Void {
+    // Small dots on the left edge, one per page, the current one filled; x is the percent of the width
+    // they stand at.
+    function dots(dc as Graphics.Dc, count as Number, current as Number, x as Number) as Void {
         if (count < 2) {
             return;
         }
-        var x = dc.getWidth() * 6 / 100;
+        var left = dc.getWidth() * x / 100;
         var step = dc.getHeight() * 6 / 100;
         var y0 = dc.getHeight() / 2 - step * (count - 1) / 2;
         for (var i = 0; i < count; i++) {
             dc.setColor(i == current ? Graphics.COLOR_WHITE : Graphics.COLOR_LT_GRAY, Graphics.COLOR_TRANSPARENT);
             if (i == current) {
-                dc.fillCircle(x, y0 + i * step, 4);
+                dc.fillCircle(left, y0 + i * step, 4);
             } else {
-                dc.drawCircle(x, y0 + i * step, 3);
+                dc.drawCircle(left, y0 + i * step, 3);
             }
         }
     }
