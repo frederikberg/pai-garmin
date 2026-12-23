@@ -78,6 +78,89 @@ module Draw {
         return lines;
     }
 
+    // The text broken into lines for a round screen: each line is as wide as the screen is at its own
+    // height, with gap pixels left to the edge (a ring), for lines of the given height from top down.
+    // The middle of the screen holds more than its top and bottom; a word wider than its line has the
+    // line to itself.
+    function wrapRound(dc as Graphics.Dc, text as String, font as Graphics.FontType, top as Number, height as Number, gap as Number) as Array<String> {
+        var lines = [] as Array<String>;
+        var line = "";
+        var rest = text;
+        while (rest.length() > 0) {
+            var at = rest.find(" ");
+            var word = at == null ? rest : rest.substring(0, at) as String;
+            rest = at == null ? "" : rest.substring(at + 1, null) as String;
+            if (word.length() == 0) {
+                continue;
+            }
+            var joined = line.length() > 0 ? line + " " + word : word;
+            var room = widthAt(dc, top + lines.size() * height + height / 2, height) - gap;
+            if (line.length() == 0 || dc.getTextWidthInPixels(joined, font) <= room) {
+                line = joined;
+            } else {
+                lines.add(line);
+                line = word;
+            }
+        }
+        if (line.length() > 0) {
+            lines.add(line);
+        }
+        return lines;
+    }
+
+    // The text cut into sentences: a word that ends in a full stop, an exclamation or a question mark
+    // closes one.
+    function sentences(text as String) as Array<String> {
+        var out = [] as Array<String>;
+        var current = "";
+        var rest = text;
+        while (rest.length() > 0) {
+            var at = rest.find(" ");
+            var word = at == null ? rest : rest.substring(0, at) as String;
+            rest = at == null ? "" : rest.substring(at + 1, null) as String;
+            if (word.length() == 0) {
+                continue;
+            }
+            current = current.length() > 0 ? current + " " + word : word;
+            var last = word.substring(word.length() - 1, word.length()) as String;
+            if (last.equals(".") || last.equals("!") || last.equals("?")) {
+                out.add(current);
+                current = "";
+            }
+        }
+        if (current.length() > 0) {
+            out.add(current);
+        }
+        return out;
+    }
+
+    // The text in pages of at most rows lines, each sentence starting on a line of its own. A page
+    // ends where a sentence ends when the next sentence would not fit on it, unless that sentence
+    // is longer than a page itself; only such a sentence is broken, at a line.
+    function pages(dc as Graphics.Dc, text as String, font as Graphics.FontType, width as Number, rows as Number) as Array<Array<String>> {
+        var out = [] as Array<Array<String>>;
+        var page = [] as Array<String>;
+        var all = sentences(text);
+        for (var i = 0; i < all.size(); i++) {
+            var lines = wrap(dc, all[i], font, width);
+            if (page.size() > 0 && page.size() + lines.size() > rows && lines.size() <= rows) {
+                out.add(page);
+                page = [] as Array<String>;
+            }
+            for (var j = 0; j < lines.size(); j++) {
+                if (page.size() >= rows) {
+                    out.add(page);
+                    page = [] as Array<String>;
+                }
+                page.add(lines[j]);
+            }
+        }
+        if (page.size() > 0 || out.size() == 0) {
+            out.add(page);
+        }
+        return out;
+    }
+
     // Small dots on the left edge, one per page, the current one filled; x is the percent of the width
     // they stand at.
     function dots(dc as Graphics.Dc, count as Number, current as Number, x as Number) as Void {
@@ -90,9 +173,9 @@ module Draw {
         for (var i = 0; i < count; i++) {
             dc.setColor(i == current ? Graphics.COLOR_WHITE : Graphics.COLOR_LT_GRAY, Graphics.COLOR_TRANSPARENT);
             if (i == current) {
-                dc.fillCircle(left, y0 + i * step, 4);
+                dc.fillCircle(left, y0 + i * step, 5);
             } else {
-                dc.drawCircle(left, y0 + i * step, 3);
+                dc.drawCircle(left, y0 + i * step, 4);
             }
         }
     }
