@@ -19,6 +19,14 @@ module CallLogic {
         return code < 0 || code >= 500 || code == 429 || code == 408;
     }
 
+    // Whether a piece that arrives while nothing plays waits for the one behind it: on a slow link it
+    // would be over long before that one is there. audioMs is its length, fetchMs how long it took to
+    // arrive, linkMs the longest a request for a piece took this turn beyond the server's own wait. A
+    // short piece is a whole answer, or a word before some work, and never waits.
+    function holdsBack(audioMs as Number, fetchMs as Number, linkMs as Number) as Boolean {
+        return audioMs >= 2000 && (fetchMs > audioMs || linkMs >= 1200);
+    }
+
     // The watch's own signals, never from the network.
     const CUE_SENT = 0;
     const CUE_YOUR_TURN = 1;

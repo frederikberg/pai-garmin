@@ -243,6 +243,9 @@ class ComputerView extends WatchUi.View {
 
     // The client's state moved: the screen is drawn again when that changes what it shows.
     function changed() as Void {
+        if (_speaker != null && !_client.moreComing()) {
+            _speaker.release("last");
+        }
         if (!CallScreen.face(_client).key().equals(_shown)) {
             Home.redraw();
         }

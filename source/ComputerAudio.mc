@@ -103,6 +103,9 @@ class Speaker {
     private var _lastEnd as Number = 0;
     private var _starved as Boolean = false;
     private var _currentMs as Number = 0;
+    // the first piece in the queue waits for the one behind it, HOLD_MS at most
+    const HOLD_MS = 4000;
+    private var _holding as Boolean = false;
 
     function initialize(client as CallClient, volume as Number) {
         _client = client;
@@ -115,9 +118,9 @@ class Speaker {
         }
     }
 
-    // A piece is playing: the player, not a clock, says when it is over.
+    // A piece is playing or held back: the player, not a clock, says when it is over.
     function busy() as Boolean {
-        return _current >= 0;
+        return _current >= 0 || _holding;
     }
 
     function volume() as Number {
@@ -135,14 +138,34 @@ class Speaker {
 
     function play(n as Number, ms as Number, pcm as ByteArray) as Void {
         _queue.add([n, ms, pcm]);
-        if (_current < 0) {
+        if (_holding) {
+            release("next");
+        } else if (_current < 0 && _client.holdBack) {
+            _holding = true;
+            _timer.start(method(:onHoldOver), HOLD_MS, false);
+        } else if (_current < 0) {
             startNext();
         }
+    }
+
+    // The piece held back plays now: the next one is here, none is coming, or it waited long enough.
+    function release(why as String) as Void {
+        if (_holding) {
+            _timer.stop();
+            _holding = false;
+            Trace.add("held", {"why" => why, "pieces" => _queue.size()});
+            startNext();
+        }
+    }
+
+    function onHoldOver() as Void {
+        release("time");
     }
 
     // Stops at once: what is playing and what waits is dropped, and not reported as played.
     function stop() as Void {
         _timer.stop();
+        _holding = false;
         _queue = [];
         _lastEnd = 0;
         _starved = false;

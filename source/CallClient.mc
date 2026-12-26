@@ -381,6 +381,12 @@ class CallClient {
     private var _fetchN as Number = -1;
     private var _fetchLen as Number = 0;
     private var _fetchSpec as Boolean = false;
+    // how long the server may hold that request, and the longest a piece request took beyond that in
+    // this turn
+    private var _fetchWaitMs as Number = 0;
+    private var _linkMs as Number = 0;
+    // the piece handed to the player waits, when nothing plays, for the one behind it
+    var holdBack as Boolean = false;
     private var _backs as Number = 0;
     // Back was pressed in a session's call: no turn starts until Computer has the call again
     private var _leaving as Boolean = false;
@@ -1030,6 +1036,11 @@ class CallClient {
         return _pieces.size() > 0 || _lanes[PIECE].busy;
     }
 
+    // A piece is on its way or asked for ahead: the player may wait for it.
+    function moreComing() as Boolean {
+        return moreToPlay() || _expectPiece;
+    }
+
     // Said while any request needs a retry; empty while every request gets through.
     function linkTrouble() as String {
         for (var i = 0; i < _lanes.size(); i++) {
@@ -1179,6 +1190,7 @@ class CallClient {
         _stoppedAt = 0;
         _cuedSent = false;
         _confirm = false;
+        _linkMs = 0;
         _sync = false;
         _transcribing = false;
         _pressTries = 0;
@@ -1877,7 +1889,9 @@ class CallClient {
         _fetchLen = ms;
         _fetchSpec = spec;
         _lanes[PIECE].watchdogMs = spec ? AHEAD_WATCHDOG_MS : PIECE_WATCHDOG_MS;
-        var query = spec ? "&wait=" + (_ahead == AHEAD_PIECES ? PIECE_WAIT_S : NEXT_WAIT_S) : "";
+        var wait = spec ? (_ahead == AHEAD_PIECES ? PIECE_WAIT_S : NEXT_WAIT_S) : 0;
+        _fetchWaitMs = wait * 1000;
+        var query = spec ? "&wait=" + wait : "";
         _riding[1] = -1;
         if (_playedQueue.size() > 0) {
             _riding[1] = _playedQueue[0];
@@ -1958,6 +1972,7 @@ class CallClient {
         var rtt = _env.now() - l.sentAt;
         if (lane == PIECE && code >= 200 && code < 300) {
             data = audioOf(data);
+            _linkMs = rtt - _fetchWaitMs > _linkMs ? rtt - _fetchWaitMs : _linkMs;
         }
         if (lane == EVENTS) {
             _lastEventsAt = _env.now();
@@ -2238,6 +2253,8 @@ class CallClient {
                 }
                 _playEnd = (_playEnd > now ? _playEnd : now) + length;
                 _fed.add([n, _playEnd]);
+                // 24 kbit/s with the container: about 3.2 bytes a millisecond
+                holdBack = CallLogic.holdsBack(data.size() * 10 / 32, now - started, _linkMs);
                 _io.play.invoke(n, length, data);
             } else {
                 failed(PIECE, -400);
