@@ -1,5 +1,7 @@
+import Toybox.Application.Storage;
 import Toybox.Communications;
 import Toybox.Lang;
+import Toybox.StringUtil;
 import Toybox.System;
 import Toybox.Time;
 import Toybox.Timer;
@@ -48,6 +50,20 @@ class CallEnv {
     (:typecheck(false))
     function request(url as String, params as Object?, options as Dictionary, callback as Method) as Void {
         Communications.makeWebRequest(url, params, options, callback);
+    }
+
+    // Whether the answer's pieces last came as JSON.
+    function jsonPieces() as Boolean {
+        var on = Storage.getValue("json_pieces");
+        return on instanceof Boolean && on;
+    }
+
+    function rememberJsonPieces(on as Boolean) as Void {
+        try {
+            Storage.setValue("json_pieces", on);
+        } catch (ex) {
+            // a full store finds the form again at the next call
+        }
     }
 
     // Drops the app's requests in flight; their answers never come.
@@ -137,8 +153,11 @@ class CallClient {
     // fetched but not yet played audio: the piece playing and the next ones
     const UNPLAYED_MAX = 60000;
     const PIECE_TRIES = 6;
-    // a piece whose answer did not come in time this often is given up
+    // a piece whose answer did not come in time this often is given up: once in each form
     const PIECE_TIMEOUTS = 2;
+    // how long a piece is waited for, first and again
+    const PIECE_WATCHDOG_MS = 8000;
+    const PIECE_AGAIN_WATCHDOG_MS = 12000;
     // with no answer from the server for this long while requests fail, a call with no turn of his
     // open stops and says so
     const LINK_LOST_MS = 40000;
@@ -205,7 +224,7 @@ class CallClient {
     private var _env as CallEnv;
     private var _lanes as Array<Lane> = [
         new Lane("open", 20000), new Lane("events", 15000), new Lane("command", 20000), new Lane("audio", 20000),
-        new Lane("piece", 12000), new Lane("log", 20000), new Lane("hang", 10000)
+        new Lane("piece", PIECE_WATCHDOG_MS), new Lane("log", 20000), new Lane("hang", 10000)
     ];
     private var _inflight as Number = 0;
     private var _closing as Boolean = false;
@@ -217,7 +236,7 @@ class CallClient {
     var heard as String = "";
     var notice as String? = null;
     private var _noticeUntil as Number = 0;
-    // the sentence of Computer's answer that is playing
+    // the sentence of Computer's answer that is playing, or played last
     var spoken as String = "";
     // what Computer did in its last turn, as the server's one sentence; it stays under "Speak" until
     // his next press
@@ -257,6 +276,11 @@ class CallClient {
     // the piece whose answers did not come in time, and how often
     private var _timeoutN as Number = -1;
     private var _pieceTimeouts as Number = 0;
+    // A phone at times stops bringing binary answers to the watch while JSON ones still arrive. The
+    // pieces are asked for in one form until it fails, then in the other; the one that last brought
+    // a piece is remembered across calls.
+    private var _asJson as Boolean = false;
+    private var _asJsonStored as Boolean = false;
     // when requests began to fail without any answer since, -1 while answers come
     private var _failingSince as Number = -1;
     private var _unplayed as Number = 0;
@@ -393,6 +417,8 @@ class CallClient {
     function initialize(io as CallIo, env as CallEnv) {
         _io = io;
         _env = env;
+        _asJsonStored = env.jsonPieces();
+        _asJson = _asJsonStored;
     }
 
     // ----- the screen's side
@@ -939,7 +965,6 @@ class CallClient {
     // The player has nothing left to play.
     function playbackIdle() as Void {
         playbackActive = false;
-        spoken = "";
         forgetUnplayed();
         changed();
     }
@@ -1097,12 +1122,15 @@ class CallClient {
         _stored = false;
     }
 
-    // The player started piece n: its sentence shows from now (Computer's pieces carry one), and the
-    // silence before it and whether the piece before had to wait for it go into the turn's summary.
+    // The player started piece n: its sentence shows from now (a piece without one goes on with the
+    // sentence before, or its event is still to come), and the silence before it and whether the
+    // piece before had to wait for it go into the turn's summary.
     function noteGap(n as Number, gapMs as Number, starved as Boolean) as Void {
         _pieceN += 1;
         var text = _texts[n];
-        spoken = text != null ? text : "";
+        if (text != null) {
+            spoken = text;
+        }
         _playingN = n;
         var gone = _texts.keys();
         for (var i = 0; i < gone.size(); i++) {
@@ -1119,7 +1147,10 @@ class CallClient {
             _stored = true;
             Trace.persist();
         }
-        _gapMax = gapMs > _gapMax ? gapMs : _gapMax;
+        if (_pieceN > 1 && gapMs > _gapMax) {
+            // the silence before a turn's first piece is his turn, not a gap
+            _gapMax = gapMs;
+        }
         if (starved) {
             _starvedN += 1;
         }
@@ -1825,7 +1856,7 @@ class CallClient {
     private function sendPiece(call as String) as Void {
         if (_pieces[0]["n"] == _timeoutN && _pieceTimeouts >= PIECE_TIMEOUTS) {
             // asked for ahead and never brought: the announced piece is not asked again
-            nextPiece();
+            skipPiece();
             return;
         }
         fetchPiece(call, _pieces[0]["n"] as Number, _pieces[0]["ms"] as Number, false);
@@ -1841,17 +1872,52 @@ class CallClient {
         _fetchN = n;
         _fetchLen = ms;
         _fetchSpec = spec;
-        var query = spec ? "?wait=" + (_ahead == AHEAD_PIECES ? PIECE_WAIT_S : NEXT_WAIT_S) : "";
+        _lanes[PIECE].watchdogMs = n == _timeoutN ? PIECE_AGAIN_WATCHDOG_MS : PIECE_WATCHDOG_MS;
+        var query = spec ? "&wait=" + (_ahead == AHEAD_PIECES ? PIECE_WAIT_S : NEXT_WAIT_S) : "";
         _riding[1] = -1;
         if (_playedQueue.size() > 0) {
             _riding[1] = _playedQueue[0];
-            query += (spec ? "&" : "?") + "played=" + _riding[1];
+            query += "&played=" + _riding[1];
         }
-        var options = {
+        if (_asJson) {
+            query += "&as=json";
+        }
+        var options = _asJson ? jsonOptions(null) : {
             :headers => Wire.authorization(),
             :responseType => Communications.HTTP_RESPONSE_CONTENT_TYPE_OCTET_STREAM
         };
-        go(PIECE, Communications.HTTP_REQUEST_METHOD_GET, "/" + call + "/piece/" + n + query, null, options);
+        go(PIECE, Communications.HTTP_REQUEST_METHOD_GET, "/" + call + "/piece/" + n
+            + (query.length() > 0 ? "?" + query.substring(1, null) : ""), null, options);
+    }
+
+    // The audio of a piece's answer in either form; an empty one when the answer holds none.
+    private function audioOf(data as Dictionary or String or ByteArray or Null) as ByteArray {
+        var text = data instanceof Dictionary ? data["opus"] as Object? : null;
+        if (text instanceof String) {
+            try {
+                data = StringUtil.convertEncodedString(text, {
+                    :fromRepresentation => StringUtil.REPRESENTATION_STRING_BASE64,
+                    :toRepresentation => StringUtil.REPRESENTATION_BYTE_ARRAY
+                }) as ByteArray;
+            } catch (ex) {
+                Trace.add("piece_decode_error", {"n" => _fetchN, "error" => ex.getErrorMessage()});
+            }
+        }
+        return data instanceof ByteArray ? data : []b;
+    }
+
+    // The form in use did not bring a piece: the next request uses the other one.
+    private function otherForm(code as Number) as Void {
+        _asJson = !_asJson;
+        Trace.add("piece_form", {"n" => _fetchN, "code" => code, "json" => _asJson});
+    }
+
+    // A piece came in the form in use, which is remembered when it is not the one of the last call.
+    private function formWorks() as Void {
+        if (_asJson != _asJsonStored) {
+            _asJsonStored = _asJson;
+            _env.rememberJsonPieces(_asJson);
+        }
     }
 
     // The detailed trace makes more lines, so a batch holds more.
@@ -1886,6 +1952,9 @@ class CallClient {
         l.busy = false;
         recalcInflight();
         var rtt = _env.now() - l.sentAt;
+        if (lane == PIECE && code >= 200 && code < 300) {
+            data = audioOf(data);
+        }
         if (lane == EVENTS) {
             _lastEventsAt = _env.now();
         }
@@ -1957,7 +2026,10 @@ class CallClient {
             }
             return;
         }
-        if (code == Communications.SECURE_CONNECTION_REQUIRED || code == Communications.UNSUPPORTED_CONTENT_TYPE_IN_RESPONSE) {
+        if (lane == PIECE && _asJson && code == Communications.UNSUPPORTED_CONTENT_TYPE_IN_RESPONSE) {
+            // a server that knows only the binary form
+            failed(lane, code);
+        } else if (code == Communications.SECURE_CONNECTION_REQUIRED || code == Communications.UNSUPPORTED_CONTENT_TYPE_IN_RESPONSE) {
             stopForGood("Request refused, code " + code, false);
             Trace.add("request_refused", {"lane" => _lanes[lane].name, "code" => code});
         } else if (code == 401) {
@@ -2132,7 +2204,8 @@ class CallClient {
         } else if (lane == AUDIO) {
             partStored(data instanceof Dictionary ? data : {});
         } else if (lane == PIECE) {
-            if (data instanceof ByteArray && _fetchN >= 0 && (_fetchSpec || _pieces.size() > 0)) {
+            if (data instanceof ByteArray && data.size() > 0 && _fetchN >= 0 && (_fetchSpec || _pieces.size() > 0)) {
+                formWorks();
                 var n = _fetchN;
                 var ms = _fetchLen;
                 _fetchN = -1;
@@ -2182,6 +2255,20 @@ class CallClient {
         }
     }
 
+    // The first piece waiting is never going to play. The screen shows Computer's words, so for the
+    // server the piece counts as played; a session's piece carries no words and stays unheard. When
+    // it was the last one and nothing plays, the answer is over without the player's word.
+    private function skipPiece() as Void {
+        Trace.add("piece_dropped", {"n" => _pieces.size() > 0 ? _pieces[0]["n"] : -1});
+        if (_pieces.size() > 0 && !inSession()) {
+            _playedQueue.add(_pieces[0]["n"] as Number);
+        }
+        nextPiece();
+        if (!moreToPlay() && !playbackActive && !_ending && !_io.busy.invoke()) {
+            answerEnded();
+        }
+    }
+
     // A failed request waits, then goes again.
     private function failed(lane as Number, code as Number) as Void {
         var l = _lanes[lane];
@@ -2206,6 +2293,10 @@ class CallClient {
         }
         if (lane == PIECE) {
             _pieceTries += 1;
+            if (code == Communications.NETWORK_REQUEST_TIMED_OUT || code == Communications.NETWORK_RESPONSE_TOO_LARGE
+                    || code == Communications.NETWORK_RESPONSE_OUT_OF_MEMORY || code == Communications.UNSUPPORTED_CONTENT_TYPE_IN_RESPONSE) {
+                otherForm(code);
+            }
             if (code == Communications.NETWORK_REQUEST_TIMED_OUT) {
                 if (_fetchN != _timeoutN) {
                     _timeoutN = _fetchN;
@@ -2215,7 +2306,7 @@ class CallClient {
                 if (_pieceTimeouts >= PIECE_TIMEOUTS) {
                     // the link does not bring this piece: the answer goes on without it
                     Trace.add("piece_timeouts", {"n" => _fetchN, "n_timeouts" => _pieceTimeouts});
-                    setNotice("Answer lost on the link");
+                    setNotice("Sound lost on the link");
                     _pieceTries = PIECE_TRIES;
                 }
             }
@@ -2224,8 +2315,7 @@ class CallClient {
                 _expectPiece = false;
                 _pieceTries = 0;
             } else if (_pieceTries >= PIECE_TRIES) {
-                Trace.add("piece_dropped", {"n" => _pieces.size() > 0 ? _pieces[0]["n"] : -1});
-                nextPiece();
+                skipPiece();
             }
         }
     }
@@ -2428,7 +2518,7 @@ class CallClient {
                     answerText = answerText.length() > 0 ? answerText + " " + text : text;
                 }
                 // also for a piece that was fetched ahead of this event, and may be playing already
-                if (piece == _playingN && playbackActive) {
+                if (piece == _playingN) {
                     spoken = text;
                 } else if (piece > _playingN) {
                     _texts[piece] = text;

@@ -4,6 +4,12 @@ All notable changes are documented here. The format follows [Keep a Changelog](h
 
 ## [Unreleased]
 
+### Fixed
+
+- Computer's answer is heard again when the phone stops bringing binary answers to the watch: a piece of the answer that does not arrive is asked for once more as JSON (`docs/api.md`, needs a server that knows `as=json`), and the form that works is remembered for the next call. A piece that arrives in neither form is given up after 20 seconds, and an answer without any sound ends with the *answer* buzz too.
+- The answer's words show as soon as they are known. The screen stayed empty under *Speaking* until the first sound, and between two pieces.
+- `gap_max_ms` in the log no longer counts the time between two answers.
+
 ## [0.8.7] - 2026-12-23
 
 ### Changed
