@@ -87,9 +87,9 @@ module CallScreen {
         } else if (c.engine.equals("speaking") || c.playbackActive) {
             f.headline = "Speaking";
             f.color = Graphics.COLOR_BLUE;
-            // until the first sentence of the answer is known his question stays, so the screen does not
-            // empty and fill
-            f.body = session ? "" : (c.spoken.length() > 0 || c.answerText.length() > 0 ? c.spoken : c.heard);
+            // until the first sentence plays, what is known of the answer shows, and until then his
+            // question, so the screen is never empty while the sound is late
+            f.body = session ? "" : (c.spoken.length() > 0 ? c.spoken : (c.answerText.length() > 0 ? c.answerText : c.heard));
             f.said = !session;
             f.hint = "Start: interrupt";
         } else if (c.engine.equals("generating")) {

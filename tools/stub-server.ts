@@ -34,6 +34,7 @@
 // GET /__stub/call-fail?mode=<503|503after|hang>&count=<N>[&path=<substring>][&ms=<hang ms>]
 // (503after handles the request, then answers 503, so the watch repeats a request the server already
 // has); GET /__stub/call-expire forgets every call, so the watch gets 404 and opens a new one;
+// GET /__stub/call-binary?lost=<0|1> leaves every binary piece request unanswered while as=json ones work;
 // GET /__stub/call-forget?n=<n> makes the server lose the last n chunks of the turn; mode=bad_audio answers audio with 422;
 // GET /__stub/call-notice?code=<code>&text=<text> sends a notice event to every call;
 // GET /__stub/call-line?text=<text> sends the line event (what Computer did, shown under Speak);
@@ -240,6 +241,7 @@ let ownerOnly = false
 let thinkMs = 900
 let idleS = Number(process.env.IDLE_S ?? 180)
 let logDropped = 0
+let binaryLost = false
 let fail: { mode: string; count: number; path: string; ms: number } = { mode: '', count: 0, path: '', ms: 0 }
 let logLines = 0
 type SelfReport = { id: string; feel: string | null; private: boolean; at: string | null; bytes: number; ogg: boolean; tries: number; parts: number; complete: boolean; streams: number }
@@ -541,11 +543,14 @@ async function callRoute2(req: Request, url: URL, sub: string): Promise<Response
   const piece = rest.match(/^\/piece\/(\d+)$/)
   if (piece && req.method === 'GET') {
     const n = Number(piece[1])
+    const asJson = url.searchParams.get('as') === 'json'
+    if (binaryLost && !asJson) await new Promise((r) => setTimeout(r, 40000))
     const wait = Math.min(Number(url.searchParams.get('wait') ?? 0), 15)
     for (let waited = 0; !call.pieces.has(n) && waited < wait * 1000; waited += 50) await new Promise((r) => setTimeout(r, 50))
-    if (wait > 0 && !call.pieces.has(n)) return new Response(null, { status: 204 })
+    if (wait > 0 && !call.pieces.has(n)) return asJson ? json({ opus: null }) : new Response(null, { status: 204 })
     const data = call.pieces.get(n)
     if (!data || call.played.has(n)) return json({ detail: 'gone' }, 404)
+    if (asJson) return json({ opus: Buffer.from(data).toString('base64') })
     return new Response(data, { headers: { 'content-type': 'application/octet-stream' } })
   }
   if (rest === '/log' && req.method === 'POST') {
@@ -607,6 +612,10 @@ Bun.serve({
         path: url.searchParams.get('path') ?? '', ms: Number(url.searchParams.get('ms') ?? 0),
       }
       return json(fail)
+    }
+    if (path === '/__stub/call-binary') {
+      binaryLost = url.searchParams.get('lost') === '1'
+      return json({ binaryLost })
     }
     if (path === '/__stub/call-expire') {
       const n = calls.size

@@ -16,6 +16,7 @@ class FakeEnv extends CallEnv {
     var requests as Array<Dictionary> = [];
     var audioBytes as Number = 0;
     var phone as Boolean = true;
+    var jsonForm as Boolean = false;
 
     // Every test starts with no turn kept, in memory or in storage.
     function initialize() {
@@ -41,6 +42,14 @@ class FakeEnv extends CallEnv {
 
     function debugLog() as Boolean {
         return false;
+    }
+
+    function jsonPieces() as Boolean {
+        return jsonForm;
+    }
+
+    function rememberJsonPieces(on as Boolean) as Void {
+        jsonForm = on;
     }
 
     function startClock(tick as Method() as Void, ms as Number) as Void {
@@ -72,6 +81,17 @@ class FakeEnv extends CallEnv {
     function asked(part as String) as Boolean {
         for (var i = 0; i < requests.size(); i++) {
             if ((requests[i][:url] as String).find(part) != null) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    // A played report for piece n went out on an events request.
+    function reportedPlayed(n as Number) as Boolean {
+        for (var i = 0; i < requests.size(); i++) {
+            var params = requests[i][:params];
+            if (params instanceof Dictionary && params["played"] != null && (params["played"] as Number) == n) {
                 return true;
             }
         }
@@ -943,7 +963,7 @@ function triesOfAPieceAskedForAheadDoNotCountAgainstAnAnnouncedOne(logger as Log
         if (!env.reply("/piece/0", 503, null)) {
             return false;
         }
-        env.clock += 9000;
+        env.clock += 7000;
         c.tick();
         env.reply("/events", 200, {"cursor" => 1, "events" => []});
     }
@@ -951,10 +971,10 @@ function triesOfAPieceAskedForAheadDoNotCountAgainstAnAnnouncedOne(logger as Log
     env.replyOnly(204, null);
     env.reply("/events", 200, {"cursor" => 2, "events" => [{"i" => 2, "piece" => 0, "ms" => 1500}]});
     env.reply("/piece/0", 503, null);
-    env.clock += 9000;
+    env.clock += 7000;
     c.tick();
     env.reply("/events", 200, {"cursor" => 2, "events" => []});
-    env.clock += 9000;
+    env.clock += 7000;
     c.tick();
     return env.reply("/piece/0", 200, Kit.silence(4000)) && io.played.size() == 1;
 }
@@ -1062,7 +1082,8 @@ function computersSentenceShowsWhileItsPiecePlaysAndASessionShowsOnlyItsName(log
     c.piecePlayed(0);
     c.noteGap(1, 0, false);
     var second = CallScreen.face(c).body;
-    // a piece that plays before its event brought the sentence shows it once the event comes
+    // a piece without a sentence goes on with the one before; one whose event is late shows its own
+    // sentence once the event comes
     c.noteGap(2, 0, false);
     var none = CallScreen.face(c).body;
     env.reply("/events", 200, {"cursor" => 5, "events" => [{"i" => 5, "piece" => 2, "ms" => 1500, "text" => "Wind from the west."}]});
@@ -1076,8 +1097,8 @@ function computersSentenceShowsWhileItsPiecePlaysAndASessionShowsOnlyItsName(log
     env.reply("/piece/3", 200, Kit.silence(4000));
     c.noteGap(3, 0, false);
     var session = CallScreen.face(c);
-    return before.equals("") && first.headline.equals("Speaking") && first.body.equals("Rain from ten.") && second.equals("Dry after two.")
-        && none.equals("") && late.equals("Wind from the west.") && session.headline.equals("Speaking") && session.body.equals("")
+    return before.equals("Rain from ten. Dry after two.") && first.headline.equals("Speaking") && first.body.equals("Rain from ten.") && second.equals("Dry after two.")
+        && none.equals("Dry after two.") && late.equals("Wind from the west.") && session.headline.equals("Speaking") && session.body.equals("")
         && session.who.equals("Notes");
 }
 
@@ -1236,8 +1257,62 @@ function aPieceThatNeverArrivesIsCancelledAndTheAnswerGoesOn(logger as Logger) a
     }
     var asked = env.count("/piece/0");
     logger.debug("piece asks " + asked + ", cancels " + env.cancels + ", notice " + c.notice);
-    // each request given up on was cancelled, the piece was given up after two, and the call goes on
-    return asked == 2 && env.cancels == 2 && !crowded && !c.moreToPlay() && c.stalled == null;
+    // each request given up on was cancelled, the piece was given up after one try in each form, and
+    // the call goes on; the server hears that the piece is done with
+    return asked == 2 && env.count("as=json") == 1 && env.cancels == 2 && !crowded && !c.moreToPlay() && c.stalled == null
+        && (env.asked("played=0") || env.reportedPlayed(0));
+}
+
+(:test)
+function aPhoneThatStopsBringingBinaryAnswersIsAskedForJsonAndTheNextCallRemembers(logger as Logger) as Boolean {
+    var env = new FakeEnv();
+    var io = new FakeIo();
+    var c = Kit.opened(env, io);
+    Kit.turnSent(env, c);
+    env.reply("/events", 200, {"cursor" => 3, "events" => [{"i" => 1, "state" => "speaking"},
+        {"i" => 2, "piece" => 0, "ms" => 2000, "text" => "One."}, {"i" => 3, "piece" => 1, "ms" => 2000, "text" => "Two."}]});
+    // the binary answer never comes; the words show meanwhile
+    var binary = env.asked("/piece/0") && !env.asked("as=json");
+    var words = CallScreen.face(c).body;
+    for (var t = 250; t <= 12000 && !env.asked("as=json"); t += 250) {
+        env.clock = t;
+        c.tick();
+        if (env.onlyOpen().find("/events") != null) {
+            env.reply("/events", 200, {"cursor" => 3, "events" => []});
+        }
+    }
+    var swapped = env.asked("/piece/0?as=json");
+    // "SGFsbG8=" is five bytes
+    env.reply("/piece/0", 200, {"opus" => "SGFsbG8="});
+    var played = io.played.size() == 1;
+    env.settle();
+    var stays = env.asked("/piece/1?as=json");
+    logger.debug("binary " + binary + ", words " + words + ", swapped " + swapped + ", played " + played + ", stays " + stays
+        + ", kept " + env.jsonForm);
+    return binary && words.equals("One. Two.") && swapped && played && stays && env.jsonForm && c.notice == null;
+}
+
+(:test)
+function anAnswerWhoseSoundIsLostEndsWithItsSignalAndItsWords(logger as Logger) as Boolean {
+    var env = new FakeEnv();
+    var io = new FakeIo();
+    var c = Kit.opened(env, io);
+    Kit.turnSent(env, c);
+    env.reply("/events", 200, {"cursor" => 3, "events" => [{"i" => 1, "state" => "speaking"},
+        {"i" => 2, "piece" => 0, "ms" => 2000, "text" => "One."}, {"i" => 3, "state" => "listening"}]});
+    var before = io.cues.size();
+    for (var t = 250; t <= 30000; t += 250) {
+        env.clock = t;
+        c.tick();
+        if (env.onlyOpen().find("/events") != null) {
+            env.reply("/events", 200, {"cursor" => 3, "events" => []});
+        } else if (env.onlyOpen().find("/piece/") == null) {
+            env.replyOnly(200, {});
+        }
+    }
+    var face = CallScreen.face(c);
+    return io.cues.size() == before + 1 && io.cues[before] == CallLogic.CUE_ANSWER_END
+        && face.headline.equals("Ready") && face.body.equals("One.");
 }
 
 (:test)
