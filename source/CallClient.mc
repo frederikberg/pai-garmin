@@ -155,9 +155,9 @@ class CallClient {
     const PIECE_TRIES = 6;
     // a piece whose answer did not come in time this often is given up: once in each form
     const PIECE_TIMEOUTS = 2;
-    // how long a piece is waited for, first and again
-    const PIECE_WATCHDOG_MS = 8000;
-    const PIECE_AGAIN_WATCHDOG_MS = 12000;
+    // how long a piece is waited for; one asked for ahead is short, and the events wait behind it
+    const PIECE_WATCHDOG_MS = 12000;
+    const AHEAD_WATCHDOG_MS = 8000;
     // with no answer from the server for this long while requests fail, a call with no turn of his
     // open stops and says so
     const LINK_LOST_MS = 40000;
@@ -965,6 +965,10 @@ class CallClient {
     // The player has nothing left to play.
     function playbackIdle() as Void {
         playbackActive = false;
+        if (_texts.size() > 0) {
+            // more of the answer is known than was played: all of it shows while the sound is late
+            spoken = "";
+        }
         forgetUnplayed();
         changed();
     }
@@ -1872,7 +1876,7 @@ class CallClient {
         _fetchN = n;
         _fetchLen = ms;
         _fetchSpec = spec;
-        _lanes[PIECE].watchdogMs = n == _timeoutN ? PIECE_AGAIN_WATCHDOG_MS : PIECE_WATCHDOG_MS;
+        _lanes[PIECE].watchdogMs = spec ? AHEAD_WATCHDOG_MS : PIECE_WATCHDOG_MS;
         var query = spec ? "&wait=" + (_ahead == AHEAD_PIECES ? PIECE_WAIT_S : NEXT_WAIT_S) : "";
         _riding[1] = -1;
         if (_playedQueue.size() > 0) {
@@ -1983,7 +1987,7 @@ class CallClient {
             _eventsFirst = false;
         }
         var empty = !(data instanceof ByteArray) || data.size() == 0;
-        if (lane == PIECE && _fetchSpec && !_closing && ((ok && empty) || code == -400)) {
+        if (lane == PIECE && _fetchSpec && !_closing && ((ok && empty) || (code == -400 && !_asJson))) {
             // the piece asked for ahead has not come yet: the events are asked, then the first piece of
             // an answer is asked for again; a later one is left to the events
             _eventsFirst = true;
@@ -2294,7 +2298,8 @@ class CallClient {
         if (lane == PIECE) {
             _pieceTries += 1;
             if (code == Communications.NETWORK_REQUEST_TIMED_OUT || code == Communications.NETWORK_RESPONSE_TOO_LARGE
-                    || code == Communications.NETWORK_RESPONSE_OUT_OF_MEMORY || code == Communications.UNSUPPORTED_CONTENT_TYPE_IN_RESPONSE) {
+                    || code == Communications.NETWORK_RESPONSE_OUT_OF_MEMORY || code == Communications.UNSUPPORTED_CONTENT_TYPE_IN_RESPONSE
+                    || (_asJson && code == Communications.INVALID_HTTP_BODY_IN_NETWORK_RESPONSE)) {
                 otherForm(code);
             }
             if (code == Communications.NETWORK_REQUEST_TIMED_OUT) {
@@ -2522,6 +2527,9 @@ class CallClient {
                     spoken = text;
                 } else if (piece > _playingN) {
                     _texts[piece] = text;
+                    if (!playbackActive) {
+                        spoken = "";
+                    }
                 }
             }
             if (piece > _lastPiece) {
@@ -2631,6 +2639,9 @@ class CallClient {
         _lastEvent = 0;
         _lastPiece = -1;
         _pieces = [];
+        _pieceTries = 0;
+        _timeoutN = -1;
+        _pieceTimeouts = 0;
         _unplayed = 0;
         _sizes = {};
         _fed = [];

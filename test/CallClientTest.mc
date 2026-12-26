@@ -1274,7 +1274,7 @@ function aPhoneThatStopsBringingBinaryAnswersIsAskedForJsonAndTheNextCallRemembe
     // the binary answer never comes; the words show meanwhile
     var binary = env.asked("/piece/0") && !env.asked("as=json");
     var words = CallScreen.face(c).body;
-    for (var t = 250; t <= 12000 && !env.asked("as=json"); t += 250) {
+    for (var t = 250; t <= 14000 && !env.asked("as=json"); t += 250) {
         env.clock = t;
         c.tick();
         if (env.onlyOpen().find("/events") != null) {
@@ -1290,6 +1290,49 @@ function aPhoneThatStopsBringingBinaryAnswersIsAskedForJsonAndTheNextCallRemembe
     logger.debug("binary " + binary + ", words " + words + ", swapped " + swapped + ", played " + played + ", stays " + stays
         + ", kept " + env.jsonForm);
     return binary && words.equals("One. Two.") && swapped && played && stays && env.jsonForm && c.notice == null;
+}
+
+(:test)
+function wordsWhoseSoundIsLateShowInsteadOfTheSentencePlayedLast(logger as Logger) as Boolean {
+    var env = new FakeEnv();
+    var io = new FakeIo();
+    var c = Kit.opened(env, io);
+    Kit.turnSent(env, c);
+    env.reply("/events", 200, {"cursor" => 3, "events" => [{"i" => 1, "state" => "speaking"},
+        {"i" => 2, "piece" => 0, "ms" => 2000, "text" => "One."}, {"i" => 3, "piece" => 1, "ms" => 2000, "text" => "Two."}]});
+    env.reply("/piece/0", 200, Kit.silence(4000));
+    c.noteGap(0, 0, false);
+    var playing = CallScreen.face(c).body;
+    // the first piece is over and the second has not come
+    c.piecePlayed(0);
+    c.playbackIdle();
+    var late = CallScreen.face(c).body;
+    env.reply("/piece/1", 200, Kit.silence(4000));
+    c.noteGap(1, 0, false);
+    var second = CallScreen.face(c).body;
+    c.piecePlayed(1);
+    c.playbackIdle();
+    env.settle();
+    // Computer goes on after some work, without a new turn of his
+    env.reply("/events", 200, {"cursor" => 4, "events" => [{"i" => 4, "piece" => 2, "ms" => 2000, "text" => "Three."}]});
+    var more = CallScreen.face(c).body;
+    return playing.equals("One.") && late.equals("One. Two.") && second.equals("Two.") && more.equals("One. Two. Three.");
+}
+
+(:test)
+function aServerWithoutTheJsonFormIsAskedForTheBinaryOne(logger as Logger) as Boolean {
+    var env = new FakeEnv();
+    env.jsonForm = true;
+    var io = new FakeIo();
+    var c = Kit.opened(env, io);
+    Kit.turnSent(env, c);
+    env.reply("/events", 200, {"cursor" => 2, "events" => [{"i" => 1, "state" => "speaking"}, {"i" => 2, "piece" => 0, "ms" => 2000}]});
+    // the body is not JSON
+    var json = env.reply("/piece/0?as=json", -400, null);
+    env.clock = 5000;
+    c.tick();
+    env.settle();
+    return json && env.count("as=json") == 1 && env.reply("/piece/0", 200, Kit.silence(4000)) && io.played.size() == 1 && !env.jsonForm;
 }
 
 (:test)
