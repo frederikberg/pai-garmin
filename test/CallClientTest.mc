@@ -1293,6 +1293,31 @@ function aPhoneThatStopsBringingBinaryAnswersIsAskedForJsonAndTheNextCallRemembe
 }
 
 (:test)
+function onASlowLinkTheFirstPieceWaitsWhileMoreIsComing(logger as Logger) as Boolean {
+    var held = [] as Array<Boolean>;
+    // the request ahead of the answer comes back empty, on a good link and on a slow one
+    var rtts = [2400, 4000] as Array<Number>;
+    for (var i = 0; i < rtts.size(); i++) {
+        var env = new FakeEnv();
+        var c = Kit.opened(env, new FakeIo());
+        Kit.turnSent(env, c);
+        env.reply("/events", 200, {"cursor" => 1, "events" => [{"i" => 1, "state" => "generating"}]});
+        env.clock += rtts[i];
+        env.reply("/piece/0", 204, null);
+        env.reply("/events", 200, {"cursor" => 1, "events" => []});
+        env.clock += 1500;
+        env.reply("/piece/0", 200, Kit.silence(11000));
+        held.add(c.holdBack);
+        held.add(c.moreComing());
+        // nothing is behind it
+        env.reply("/piece/1", 204, null);
+        held.add(c.moreComing());
+    }
+    logger.debug("held " + held);
+    return !held[0] && held[1] && !held[2] && held[3] && held[4] && !held[5];
+}
+
+(:test)
 function wordsWhoseSoundIsLateShowInsteadOfTheSentencePlayedLast(logger as Logger) as Boolean {
     var env = new FakeEnv();
     var io = new FakeIo();

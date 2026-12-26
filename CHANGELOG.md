@@ -4,6 +4,12 @@ All notable changes are documented here. The format follows [Keep a Changelog](h
 
 ## [Unreleased]
 
+## [0.8.9] - 2026-12-26
+
+### Changed
+
+- On a slow link an answer starts a little later instead of stopping between its first pieces: the first piece waits for the second, four seconds at most.
+
 ## [0.8.8] - 2026-12-26
 
 ### Fixed
